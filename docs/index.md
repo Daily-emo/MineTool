@@ -536,6 +536,7 @@ import { ref, onMounted, nextTick } from 'vue'
 // 构建期直接读 JSON：SSR 出来的 HTML 里就带 24 张卡片，
 // 不用等 JS 执行完再 fetch，首屏没有"空壳 -> 一堆卡片凭空插入"的 CLS。
 import toolData from './public/json/tool.json'
+import staticToolData from './public/json/src.json'
 
 // 公告栏控制：初始折叠隐藏在屏幕外
 const announceFolded = ref(true)
@@ -547,14 +548,18 @@ const announceToggle = () => {
   userClosedAnnounce = true
 }
 
-const toolList = toolData
+// 同 ID 的静态卡片占用原卡片位置，新增静态卡片也可独立显示。
+const staticToolsById = new Map(
+  staticToolData.map(item => [item.id, { ...item, staticDownload: true }])
+)
+const existingToolIds = new Set(toolData.map(item => item.id))
+const toolList = [
+  ...toolData.map(item => staticToolsById.get(item.id) ?? item),
+  ...[...staticToolsById.values()].filter(item => !existingToolIds.has(item.id))
+]
 const notifyBoxRef = ref(null)
 const aboutBoxRef = ref(null)
-const latestUpdateDate = ref(
-  Array.isArray(toolData) && toolData.length
-    ? [...toolData.map(i => i.date)].sort().pop()
-    : ''
-)
+const latestUpdateDate = ref(toolList.map(item => item.date).sort().pop() ?? '')
 
 const notifyTimer = ref(null)
 const aboutTimer = ref(null)
@@ -586,10 +591,15 @@ function buildParserParams(url, pwd) {
   return params
 }
 
-function triggerToolDownload(url, pwd) {
-  const params = buildParserParams(url, pwd)
+function triggerToolDownload(item) {
   const a = document.createElement('a')
-  a.href = `https://lz.qaiu.top/parser?${params.toString()}`
+  if (item.staticDownload) {
+    a.href = item.url
+    a.download = ''
+  } else {
+    const params = buildParserParams(item.url, item.pwd)
+    a.href = `https://lz.qaiu.top/parser?${params.toString()}`
+  }
   a.rel = 'noopener noreferrer'
   a.target = '_self'
   a.style.display = 'none'
@@ -604,11 +614,11 @@ const handleCardClick = async (e, item) => {
   e.stopPropagation()
 
   const shiftPressed = e.shiftKey
-  const { url, pwd, type, isVip } = item
+  const { url, type, isVip } = item
 
   if(isPrivUser()){
     if(type === "Tool"){
-      triggerToolDownload(url, pwd)
+      triggerToolDownload(item)
     }else{
       window.open(url, '_blank','noopener,noreferrer')
     }
@@ -618,7 +628,7 @@ const handleCardClick = async (e, item) => {
   if(isVip){
     if(shiftPressed){
       if(type === "Tool"){
-        triggerToolDownload(url, pwd)
+        triggerToolDownload(item)
       }else{
         window.open(url, '_blank','noopener,noreferrer')
       }
@@ -638,7 +648,7 @@ const handleCardClick = async (e, item) => {
     return
   }
   if(type === "Tool"){
-    triggerToolDownload(url, pwd)
+    triggerToolDownload(item)
     return
   }
 }
