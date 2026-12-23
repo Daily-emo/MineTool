@@ -1,0 +1,156 @@
+[
+  {
+    "id": "firpe",
+    "family": "PE",
+    "name": "FirPE",
+    "version": "v2.1.1",
+    "package": "exe",
+    "architectures": ["x64"],
+    "vendor": "FirPE",
+    "tags": ["PE 系统", "装机维护"],
+    "summary": "轻量化网络 WinPE",
+    "notice": "可联网远程协助；第三方分享页面，不限速下载",
+    "links": [
+      {
+        "label": "FirPE 下载页",
+        "url": "https://pinco.seewo.com/s/19f249b175c64b5a8e3bc209e6a0697c"
+      }
+    ],
+    "cover": "/img/res/sys/FirPE.png",
+    "placeholder": "FirPE",
+    "tone": "firpe",
+    "author": "皆为序章"
+  },
+  {
+    "id": "win11-26h2",
+    "family": "Windows",
+    "name": "Windows 11",
+    "version": "26H2",
+    "package": "ISO",
+    "architectures": ["x64"],
+    "vendor": "Microsoft",
+    "tags": ["Win11", "官方原版"],
+    "summary": "微软官方原版介质",
+    "notice": "26H2为新版Win11，部分硬件兼容性仍在持续完善",
+    "links": [
+      {
+        "label": "磁力链接",
+        "url": "magnet:?xt=urn:btih:b73d139893f28f3b77b49b18c9218405030cba6f&dn=zh-cn_windows_11_business_editions_version_26h2_updated_nov_2026_x64_dvd_946c126d.iso&xl=9264506880",
+        "checksum": {
+          "md5": "F3FE6E2A9318A678109B0181CB4B7632",
+          "sha1": "B21C871F1E14715BE9DD7EC24E4EC4A9D4820922",
+          "sha256": "E1E41CC17823F41B251BE5E0BB20E3BC787389FD7947FFE736E62F7EE76CBAF4"
+        }
+      },
+      {
+        "label": "123盘不要脸下载分流",
+        "url": "https://1840269508.share.123pan.cn/123pan/pkOWTd-bjinv"
+      }
+    ],
+    "cover": "/img/res/sys/windows-11.png",
+    "placeholder": "Windows 11 26H2",
+    "tone": "win11-26h2",
+    "author": "皆为序章"
+  },
+  {
+    "id": "win11-25h2",
+    "family": "Windows",
+    "name": "Windows 11",
+    "version": "25H2",
+    "package": "ISO",
+    "architectures": ["x64"],
+    "vendor": "Microsoft",
+    "tags": ["Win11", "官方原版"],
+    "summary": "微软官方原版介质",
+    "links": [
+      {
+        "label": "磁力链接",
+        "url": "magnet:?xt=urn:btih:bcc4ce038eb432040d7614889db63f307c824d0a&dn=zh-cn_windows_11_business_editions_version_25h2_updated_sep_2026_x64_dvd_e10f7b29.iso&xl=9018585088",
+        "checksum": {
+          "md5": "4EB5D1BA9D1DC40D5A3C7CD02DB964CC",
+          "sha1": "BF8BCA4F563A7F65F9711C1A748E35E43DB69404",
+          "sha256": "FF80D22B090D6E63F04D7FC30AA1A0011FCD0761DE5DAE04AA1162475D8ABAAC"
+        }
+      },
+      {
+        "label": "123盘不要脸下载分流",
+        "url": "https://1840269508.share.123pan.cn/123pan/pkOWTd-Ho9nv"
+      }
+    ],
+    "cover": "/img/res/sys/windows-11.png",
+    "placeholder": "Windows 11",
+    "tone": "win11",
+    "author": "皆为序章"
+  },
+  {
+    "id": "win10-22h2",
+    "family": "Windows",
+    "name": "Windows 10",
+    "version": "22H2",
+    "package": "ISO",
+    "architectures": ["x64", "x86"],
+    "vendor": "Microsoft",
+    "tags": ["Win10", "官方原版"],
+    "summary": "微软官方原版介质",
+    "notice": "Windows 10 已于 2025-10-14 结束常规支持。",
+    "links": [
+      {
+        "label": "磁力链接",
+        "url": "magnet:?xt=urn:btih:aed8ca03ed278466c4a35d509bf864051b533011&dn=zh-cn_windows_10_business_editions_version_22h2_updated_oct_2025_x64_dvd_d4e92df7.iso&xl=6985566208",
+        "checksum": {
+          "md5": "1920E69FEBE29ADF3CE6AD558084B24E",
+          "sha1": "FA15E803EEDA7F0856203F27DA81AF6468902477",
+          "sha256": "2C026F88B826BE82EC0FB5A084B822298FBA026EEF9D8CFF8441E822FC72205E"
+        }
+      }
+    ],
+    "cover": "/img/res/sys/windows-10.png",
+    "placeholder": "Windows 10",
+    "tone": "win10",
+    "author": "皆为序章"
+  },
+  {
+    "id": "wepe",
+    "family": "PE",
+    "name": "WePE",
+    "version": "v2.3",
+    "package": "exe",
+    "architectures": ["x64", "x86"],
+    "vendor": "WePE",
+    "tags": ["PE 系统", "启动盘"],
+    "summary": "纯净 PE 工具箱",
+    "notice": "此 PE 工具原生版本不可联网！需远程协助请选择 FirPE",
+    "links": [
+      {
+        "label": "WePE 官方下载页",
+        "url": "https://www.wepe.com.cn/download.html"
+      }
+    ],
+    "cover": "/img/res/sys/WePE.png",
+    "placeholder": "WePE",
+    "tone": "wepe",
+    "author": "皆为序章"
+  },
+  {
+    "id": "centos-stream",
+    "family": "Linux",
+    "name": "CentOS Stream",
+    "version": "Stream 10",
+    "package": "ISO",
+    "architectures": ["x64", "ARM64"],
+    "vendor": "CentOS Project",
+    "tags": ["Linux", "服务器系统"],
+    "summary": "滚动更新的服务器发行版",
+    "notice": "Stream 为持续更新分支，不提供固定版本支持周期。",
+    "links": [
+      {
+        "label": "CentOS 官方下载页",
+        "url": "https://www.centos.org/download/"
+      }
+    ],
+    "cover": "/img/res/sys/centos-9.png",
+    "placeholder": "CentOS",
+    "tone": "centos",
+    "author": "皆为序章"
+  }
+]
