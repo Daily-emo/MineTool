@@ -464,7 +464,6 @@ import { ref, onMounted, nextTick } from 'vue'
 import SiteNavigation from './components/SiteNavigation.vue'
 // 构建时预渲染卡片，首屏无需再请求 JSON。
 import toolData from './json/tool.json'
-import staticToolData from './json/src.json'
 
 // 公告栏控制：初始折叠隐藏在屏幕外
 const announceFolded = ref(true)
@@ -476,15 +475,13 @@ const announceToggle = () => {
   userClosedAnnounce = true
 }
 
-// 同 ID 的静态卡片占用原卡片位置，新增静态卡片也可独立显示。
-const staticToolsById = new Map(
-  staticToolData.map(item => [item.id, { ...item, staticDownload: true }])
-)
-const existingToolIds = new Set(toolData.map(item => item.id))
-const toolList = [
-  ...toolData.map(item => staticToolsById.get(item.id) ?? item),
-  ...[...staticToolsById.values()].filter(item => !existingToolIds.has(item.id))
-]
+const toolList = toolData.map(item => ({
+  type: 'Tool',
+  author: 'Farewell',
+  avatarName: 'Farewell.jpg',
+  ...item
+}))
+
 const notifyBoxRef = ref(null)
 const aboutBoxRef = ref(null)
 const latestUpdateDate = ref(toolList.map(item => item.date).sort().pop() ?? '')
@@ -509,76 +506,21 @@ function stopAntiDebug() {}
 function startAntiDebug() {}
 function initAntiDebug() {}
 
-// ========== 解析下载接口参数 ==========
-function buildParserParams(url, pwd) {
-  const params = new URLSearchParams()
-  params.append('url', url)
-  if (pwd && String(pwd).trim() !== '') {
-    params.append('pwd', String(pwd).trim())
+const handleCardClick = async (e, item) => {
+  e.stopPropagation()
+  if (item.isVip && !isPrivUser() && !e.shiftKey) {
+    notifyBoxRef.value.querySelector('.notification-content').textContent = '请向管理员获取访问权限'
+    await openOneNotify(notifyBoxRef, notifyTimer, 3000)
+    return
   }
-  return params
-}
 
-function triggerToolDownload(item) {
   const a = document.createElement('a')
-  if (item.staticDownload) {
-    a.href = item.url
-    a.download = ''
-  } else {
-    const params = buildParserParams(item.url, item.pwd)
-    a.href = `https://lz.qaiu.top/parser?${params.toString()}`
-  }
-  a.rel = 'noopener noreferrer'
-  a.target = '_self'
+  a.href = item.url
+  a.download = ''
   a.style.display = 'none'
   document.body.appendChild(a)
   a.click()
-  document.body.removeChild(a)
-}
-
-// ========== 卡片点击逻辑 ==========
-const handleCardClick = async (e, item) => {
-  e.preventDefault()
-  e.stopPropagation()
-
-  const shiftPressed = e.shiftKey
-  const { url, type, isVip } = item
-
-  if(isPrivUser()){
-    if(type === "Tool"){
-      triggerToolDownload(item)
-    }else{
-      window.open(url, '_blank','noopener,noreferrer')
-    }
-    return
-  }
-
-  if(isVip){
-    if(shiftPressed){
-      if(type === "Tool"){
-        triggerToolDownload(item)
-      }else{
-        window.open(url, '_blank','noopener,noreferrer')
-      }
-    }else{
-      notifyBoxRef.value.querySelector('.notification-content').innerHTML = "请向管理员获取访问权限"
-      await openOneNotify(notifyBoxRef, notifyTimer,3000)
-    }
-    return
-  }
-
-  if(type === "App"){
-    window.open(url, '_blank','noopener,noreferrer')
-    return
-  }
-  if(type === "PE"){
-    window.open(url, '_blank','noopener,noreferrer')
-    return
-  }
-  if(type === "Tool"){
-    triggerToolDownload(item)
-    return
-  }
+  a.remove()
 }
 
 // ========== 关于弹窗关闭：Shift+点击解锁 ==========

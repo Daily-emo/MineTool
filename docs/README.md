@@ -1,6 +1,6 @@
 # MineTool 资源与下载
 
-VitePress 的项目根目录是 `docs/`，页面源目录是 `docs/src/`。以下命令在仓库根目录运行。
+VitePress 的项目根目录是 `docs/`，页面源目录是 `docs/src/`。推送到 `main` 后，Cloudflare Pages 自动构建并部署。以下命令在仓库根目录运行。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -8,7 +8,7 @@ VitePress 的项目根目录是 `docs/`，页面源目录是 `docs/src/`。以�
 | `npm test` | 检查文件名、切片边界、断点续传和缺片处理 |
 | `npm run build` | 在 `docs/.vitepress/dist/` 生成页面、下载资源和 Worker |
 | `npm run preview` | 使用 Wrangler Pages 在 4173 端口运行上次构建的 Worker 和资源，首次使用可能需要安装 Wrangler |
-| `npm run push` | 自动先构建，成功后才发布至 Cloudflare Pages 的 main 分支 |
+| `npm run push` | 手动发布备用命令，日常 Git 推送无需执行 |
 
 ## 目录与网址
 
@@ -24,7 +24,7 @@ VitePress 的项目根目录是 `docs/`，页面源目录是 `docs/src/`。以�
 ## 新增下载
 
 1. 把原文件直接放进 `docs/src/tools/`，例如 `Remote.exe`。无需手工切片，也无需登记即可分享 `/Remote.exe`。文件名区分大小写，网址中的空格写作 `%20`。构建会跳过快捷方式、隐藏文件和常见的临时下载文件。
-2. 如需在首页展示，向 `docs/src/json/src.json` 添加完整卡片，`url` 填 `/Remote.exe`。每份列表内的 `id` 应唯一。与 `tool.json` 中某张卡片同 ID 时，静态卡片沿用原位置，其他新卡片追加到末尾。封面字段 `imgName` 填 `src/img/res/` 下的实际文件名。
+2. 如需在首页展示，在 `docs/src/json/tool.json` 添加一条记录，使用唯一的 `id`。`url` 填 `/Remote.exe`，`imgName` 填 `src/img/res/` 下的实际文件名。首页默认使用 `type: Tool`、`author: Farewell` 和 `avatarName: Farewell.jpg`，有差异时再单独填写。
 3. 运行 `npm run build` 和 `npm run preview`，用 `http://localhost:4173/Remote.exe` 检查发布效果。历史链接 `/tools/Remote.exe` 和 `/src/Remote.exe` 仍可使用。
 
 **放进 tools 的有效文件都会公开发布。** 首页的 VIP 按钮只控制点击行为，知道直链的人可直接下载。

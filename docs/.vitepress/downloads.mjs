@@ -84,10 +84,10 @@ export async function buildDownloads(srcDir, outDir) {
     }
     downloads.set(name, await publishTool(join(tools, name), outDir, name))
   }
-  const cards = JSON.parse(await readFile(join(srcDir, 'json/src.json'), 'utf8'))
+  const cards = JSON.parse(await readFile(join(srcDir, 'json/tool.json'), 'utf8'))
   for (const { url } of cards) {
     if (!url.startsWith('/') || !downloads.has(decodeURIComponent(url.slice(1)))) {
-      throw new Error('src.json 中的下载地址没有对应的 tools 文件：' + url)
+      throw new Error('tool.json 中的下载地址没有对应的 tools 文件：' + url)
     }
   }
   await build({
