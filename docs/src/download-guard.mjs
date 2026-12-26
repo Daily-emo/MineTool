@@ -4,6 +4,15 @@ import { blockedResponse } from './access-denied.mjs'
 // Pages 和本地开发共用。只有下载和统计需要数据库，页面加载不依赖 D1。
 const LINK_SECONDS = 120
 const encoder = new TextEncoder()
+const requestTypes = ['page', 'asset', 'download', 'api', 'private']
+const blockReasons = ['private', 'asset', 'download', 'ticket', 'range', 'replay', 'origin', 'vip', 'rate']
+const detailColumns = [
+  ...requestTypes.flatMap(type => [type + '_requests', type + '_blocked']),
+  ...blockReasons.map(reason => 'reason_' + reason)
+]
+// Fixed enum columns: one bounded aggregate row per day, no URL/IP/header logs.
+const detailSchema = 'CREATE TABLE IF NOT EXISTS mt_usage_detail (day TEXT PRIMARY KEY, ' +
+  detailColumns.map(column => column + ' INTEGER NOT NULL DEFAULT 0').join(', ') + ')'
 const schema = [
   'CREATE TABLE IF NOT EXISTS mt_blocks (day TEXT, reason TEXT, n INTEGER NOT NULL, PRIMARY KEY(day, reason))',
   'CREATE TABLE IF NOT EXISTS mt_access (key TEXT PRIMARY KEY, expires INTEGER NOT NULL, uses INTEGER DEFAULT 0, bytes INTEGER DEFAULT 0, full INTEGER DEFAULT 0)',
@@ -11,6 +20,7 @@ const schema = [
   'CREATE TABLE IF NOT EXISTS mt_usage (day TEXT PRIMARY KEY, requests INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, downloads INTEGER NOT NULL DEFAULT 0)',
   'CREATE TABLE IF NOT EXISTS mt_download_starts (ticket TEXT PRIMARY KEY, day TEXT NOT NULL, expires INTEGER NOT NULL)',
   'CREATE INDEX IF NOT EXISTS mt_start_expiry ON mt_download_starts(expires)',
+  detailSchema,
   `CREATE TRIGGER IF NOT EXISTS mt_start_add AFTER INSERT ON mt_download_starts BEGIN
     INSERT INTO mt_usage(day,downloads) VALUES(NEW.day,1)
     ON CONFLICT(day) DO UPDATE SET downloads=downloads+1;
@@ -27,7 +37,7 @@ async function withSchema(db, run) {
   try {
     return await run()
   } catch (e) {
-    if (!/no such table: (?:main\.)?mt_(blocks|access|usage|download_starts)/i.test(e.message)) throw e
+    if (!/no such table: (?:main\.)?mt_(blocks|access|usage_detail|usage|download_starts)/i.test(e.message)) throw e
     await db.batch(schema.map(s => db.prepare(s)))
     return run()
   }
@@ -139,6 +149,52 @@ async function consume(db, local, key, now, expires, limit, bytes = 0, maxBytes 
   }
 }
 
+// Classification follows the actual private guard first, then API dispatch,
+// public exceptions for favicon/robots, then the normal resource decision.
+function requestType(path) {
+  const kind = resourceKind(path)
+  if (kind === 'private') return kind
+  if (path.startsWith('/api/')) return 'api'
+  if (path === '/favicon.ico' || path === '/robots.txt') return 'asset'
+  return kind
+}
+
+function detailDelta(day, item) {
+  return ['INSERT INTO mt_usage_detail(day,' + detailColumns.join(',') + ') VALUES(' +
+    ['?', ...detailColumns.map(() => '?')].join(',') + ') ON CONFLICT(day) DO UPDATE SET ' +
+    detailColumns.map(c => c + '=' + c + '+excluded.' + c).join(','),
+    day, ...detailColumns.map(column => item.detail[column] || 0)]
+}
+
+async function usageDetail(db, day) {
+  // One SELECT reads totals and breakdown from the same D1 snapshot even while
+  // new or older deployment instances are concurrently writing daily totals.
+  const row = await sql(db, 'SELECT u.requests,u.blocked,u.downloads,' +
+    detailColumns.map(column => 'd.' + column).join(',') +
+    ' FROM (SELECT ? AS day) x LEFT JOIN mt_usage u ON u.day=x.day LEFT JOIN mt_usage_detail d ON d.day=x.day', day)
+  const count = key => {
+    const value = row?.[key] ?? 0
+    if (!Number.isSafeInteger(value) || value < 0) throw Error('Invalid usage count')
+    return value
+  }
+  const requests = count('requests'), blocked = count('blocked'), downloads = count('downloads')
+  const types = Object.fromEntries(requestTypes.map(type => [type, {
+    requests: count(type + '_requests'), blocked: count(type + '_blocked')
+  }]))
+  const reasons = Object.fromEntries(blockReasons.map(reason => [reason, count('reason_' + reason)]))
+  const unclassified = {
+    requests: requests - Object.values(types).reduce((sum, item) => sum + item.requests, 0),
+    blocked: blocked - Object.values(types).reduce((sum, item) => sum + item.blocked, 0)
+  }
+  const unclassifiedBlocked = blocked - Object.values(reasons).reduce((sum, n) => sum + n, 0)
+  const unclassifiedValues = [unclassified.requests, unclassified.blocked, unclassifiedBlocked]
+  if (unclassifiedValues.some(n => n < 0) ||
+      blocked > requests || unclassified.blocked > unclassified.requests ||
+      Object.values(types).some(item => item.blocked > item.requests) ||
+      unclassified.blocked !== unclassifiedBlocked) throw Error('Inconsistent usage breakdown')
+  return { date: day, requests, blocked, downloads, types, reasons, unclassified, unclassifiedBlocked }
+}
+
 // Count only events that reached this Worker. Flush a combined daily delta
 // plus deduplicated transfer starts in one D1 transaction per isolate window.
 // The start trigger makes cross-isolate retries atomic; moving an earlier day
@@ -152,25 +208,33 @@ function usageRecorder() {
     state.scheduled = false
     // D1 batch uses small bound-parameter statements; a failed transaction is
     // not blindly retried because a timed-out commit may have succeeded.
-    const statements = []
+    const groups = []
     for (const [day, item] of rows) {
-      statements.push([`INSERT INTO mt_usage(day,requests,blocked) VALUES(?,?,?)
+      if (item.requests) groups.push([[`INSERT INTO mt_usage(day,requests,blocked) VALUES(?,?,?)
         ON CONFLICT(day) DO UPDATE SET requests=requests+excluded.requests, blocked=blocked+excluded.blocked`,
-        day, item.requests, item.blocked])
+        day, item.requests, item.blocked], detailDelta(day, item)])
       // 30 rows = 90 parameters, under D1's 100 bound-parameter limit.
       const starts = [...item.starts]
       for (let i = 0; i < starts.length; i += 30) {
         const chunk = starts.slice(i, i + 30)
-        statements.push(['INSERT INTO mt_download_starts(ticket,day,expires) VALUES' + chunk.map(() => '(?,?,?)').join(',') +
+        groups.push([['INSERT INTO mt_download_starts(ticket,day,expires) VALUES' + chunk.map(() => '(?,?,?)').join(',') +
           ' ON CONFLICT(ticket) DO UPDATE SET day=excluded.day WHERE excluded.day<mt_download_starts.day',
-          ...chunk.flatMap(([ticket, expires]) => [ticket, day, expires])])
+          ...chunk.flatMap(([ticket, expires]) => [ticket, day, expires])]])
       }
     }
-    if (!statements.length) return
+    if (!groups.length) return
     try {
-      for (let i = 0; i < statements.length; i += 50) {
-        await batch(db, statements.slice(i, i + 50))
+      let statements = []
+      // Keep totals and breakdown together even at a chunk boundary. Otherwise
+      // a crash between separate batches would permanently fake old traffic.
+      for (const group of groups) {
+        if (statements.length + group.length > 50) {
+          await batch(db, statements)
+          statements = []
+        }
+        statements.push(...group)
       }
+      if (statements.length) await batch(db, statements)
       state.retryAt = 0
     } catch {
       state.retryAt = Date.now() + 5000
@@ -189,12 +253,18 @@ function usageRecorder() {
       if (Date.now() < state.retryAt) return
       const forDay = date => {
         let row = state.pending.get(date)
-        if (!row) state.pending.set(date, row = { requests: 0, blocked: 0, starts: new Map() })
+        if (!row) state.pending.set(date, row = { requests: 0, blocked: 0, starts: new Map(), detail: Object.create(null) })
         return row
       }
       const item = forDay(day)
       item.requests += 1
       item.blocked += metrics.blocked
+      const add = column => { item.detail[column] = (item.detail[column] || 0) + 1 }
+      add(metrics.type + '_requests')
+      if (metrics.blocked) {
+        add(metrics.type + '_blocked')
+        add('reason_' + metrics.reason)
+      }
       if (metrics.start) forDay(metrics.start.day).starts.set(metrics.start.ticket, metrics.start.expires)
       if (!ctx?.waitUntil) return flush(db, state)
       if (state.scheduled) return
@@ -217,11 +287,14 @@ export function createGuard(entries, secret) {
     const route = url.pathname.replace(/\/$/, '')
     const db = env.DOWNLOAD_DB
     const day = localDay(nowFixed)
-    if (route === '/api/usage') {
+    if (route === '/api/usage' || route === '/api/usage/detail') {
       const head = req.method === 'HEAD'
       if (req.method !== 'GET' && !head) return json(405, { error: 'METHOD_NOT_ALLOWED' }, { Allow: 'GET, HEAD' }, false, true)
       try {
         if (!db || usage.unavailable(db)) return json(503, { error: 'COUNTER_UNAVAILABLE' }, {}, head, true)
+        if (route === '/api/usage/detail') {
+          return json(200, await usageDetail(db, day), { 'X-Usage-Consistency': 'best-effort-persisted' }, head, true)
+        }
         const row = await sql(db, 'SELECT requests, blocked, downloads FROM mt_usage WHERE day=?', day)
         return json(200, { date: day, requests: row?.requests ?? 0, blocked: row?.blocked ?? 0, downloads: row?.downloads ?? 0 },
           { 'X-Usage-Consistency': 'best-effort-persisted' }, head, true)
@@ -230,11 +303,11 @@ export function createGuard(entries, secret) {
       }
     }
 
-    const metrics = { blocked: 0, start: null }
+    const metrics = { type: requestType(url.pathname), blocked: 0, reason: null, start: null }
     try {
       return await handle(req, url, db, serve, nowFixed, route, metrics, clock)
     } finally {
-      if (db) await usage.record(db, day, metrics, ctx)
+      if (db && route !== '/usage' && route !== '/usage.html') await usage.record(db, day, metrics, ctx)
     }
   }
 
@@ -246,10 +319,12 @@ export function createGuard(entries, secret) {
     const unavailable = () => json(503, { ok: false, error: 'DOWNLOAD_TEMPORARILY_UNAVAILABLE' }, { 'Retry-After': '5' }, head)
     function block(reason, status = 403, headers = {}) {
       metrics.blocked = 1
+      metrics.reason = reason
       return blockedResponse(req, status, headers)
     }
-    function denied(status, data, headers = {}) {
+    function denied(reason, status, data, headers = {}) {
       metrics.blocked = 1
+      metrics.reason = reason
       return json(status, data, headers, head)
     }
 
@@ -296,20 +371,20 @@ export function createGuard(entries, secret) {
 
     if (req.method !== 'POST') return methodError('POST')
     if (req.headers.get('Origin') !== url.origin || (req.headers.has('Sec-Fetch-Site') && !sameSite(req, url))) {
-      return denied(403, { error: 'ORIGIN_DENIED' })
+      return denied('origin', 403, { error: 'ORIGIN_DENIED' })
     }
     const params = await getParams(req)
     if (!params || !Number.isSafeInteger(params.id) || typeof params.vip !== 'boolean') return json(400, { error: 'INVALID_TOOL' })
     const file = byId.get(params.id)
     if (!file) return json(400, { error: 'INVALID_TOOL' })
     // 按站主要求保留本地 VIP 标记。这只是界面权限，不能证明真实身份。
-    if (file.isVip && params.vip !== true) return denied(403, { error: 'VIP_REQUIRED' })
+    if (file.isVip && params.vip !== true) return denied('vip', 403, { error: 'VIP_REQUIRED' })
     const bucket = Math.floor(now / 60)
     const client = 'r:' + await digest(JSON.stringify([secret, ip, bucket]))
     const allowed = await consume(db, local, client, now, (bucket + 1) * 60, 12)
     if (allowed === null) return unavailable()
     if (!allowed) {
-      return denied(429, { error: 'RATE_LIMITED' }, { 'Retry-After': String(60 - now % 60) })
+      return denied('rate', 429, { error: 'RATE_LIMITED' }, { 'Retry-After': String(60 - now % 60) })
     }
     const session = valid(cookie) ? cookie : random()
     const expiresAt = now + LINK_SECONDS

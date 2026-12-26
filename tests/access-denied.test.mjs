@@ -18,7 +18,7 @@ test('browser navigation gets branded document with original denial status and n
     const body=await r.text()
     assert.match(body,/<html lang="zh-CN">/)
     assert.match(body,new RegExp('HTTP '+status))
-    assert.ok(body.includes('href="/"'))
+    assert.doesNotMatch(body, /<a\b|href="\/"|http-equiv="refresh"/)
     assert.ok(body.includes('MineTool'))
     assert.ok(body.includes('/img/bg/background.avif'))
     assert.ok(body.includes('/img/icon/favicon.png'))
