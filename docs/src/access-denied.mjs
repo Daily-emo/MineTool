@@ -20,45 +20,39 @@ function documentHtml(status) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <title>${title} · MineTool</title>
+<link rel="icon" href="/img/icon/favicon.png">
 <style>
-:root{color-scheme:light dark;--ink:#263b51;--muted:#596f85;--brand:#315a80;--blue:#396b9b;--card:rgba(255,255,255,.80);--edge:rgba(255,255,255,.86);--shadow:rgba(39,72,107,.14);--badge:#e7f0fa;--bg:#dbe9f8}
 *{box-sizing:border-box}
-html{min-height:100%;background:var(--bg)}
-body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 18% 8%,#f6fbff 0,transparent 48%),radial-gradient(ellipse at 88% 85%,#bdd7f1 0,transparent 52%),var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%}
-main{width:min(100%,460px);padding:34px 38px 30px;border-radius:24px;background:var(--card);border:1px solid var(--edge);box-shadow:0 18px 52px var(--shadow);backdrop-filter:blur(16px) saturate(115%)}
-.brand{display:flex;align-items:center;gap:9px;color:var(--brand);font-weight:650;letter-spacing:.04em;font-size:15px}
-.brand svg{width:24px;height:24px;flex:none}
-.divider{height:1px;background:color-mix(in srgb,var(--muted) 17%,transparent);margin:25px 0 29px}
-.content{text-align:center}
-.symbol{display:grid;place-items:center;width:76px;height:76px;margin:0 auto 20px;border:1px solid color-mix(in srgb,var(--blue) 15%,transparent);border-radius:23px;background:var(--badge);color:var(--blue)}
-.symbol svg{width:38px;height:38px}
-.code{font-size:14px;font-weight:650;letter-spacing:.13em;color:var(--blue)}
-h1{font-size:clamp(25px,6vw,31px);font-weight:650;line-height:1.3;margin:10px 0 13px;letter-spacing:.015em}
-p{font-size:15px;line-height:1.8;color:var(--muted);margin:0 auto;max-width:29em;text-wrap:pretty}
-a.action{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:48px;border-radius:13px;margin-top:30px;background:var(--blue);color:white;text-decoration:none;font-size:15px;font-weight:600;transition:background .18s,transform .18s;box-shadow:0 5px 14px color-mix(in srgb,var(--blue) 23%,transparent)}
-a.action svg{width:18px;height:18px}
-a.action:hover{background:#315c88;transform:translateY(-1px)}a.action:active{transform:translateY(1px)}
-a.action:focus-visible{outline:3px solid var(--brand);outline-offset:4px}
-footer{text-align:center;color:var(--muted);font-size:12px;letter-spacing:.035em;margin-top:26px}
-@media(max-width:480px){body{padding:18px}main{padding:25px 24px 24px}.divider{margin:20px 0 26px}.symbol{width:68px;height:68px}a.action{margin-top:24px}footer{margin-top:22px}}
-@media(prefers-color-scheme:dark){:root{--ink:#e9f0fa;--muted:#b2c1d2;--brand:#b8d8fb;--blue:#376ba3;--card:rgba(31,46,64,.93);--edge:rgba(185,211,242,.14);--shadow:rgba(0,0,0,.30);--badge:#2c4663;--bg:#172638}body{background:radial-gradient(ellipse at 18% 8%,#304b68 0,transparent 52%),radial-gradient(ellipse at 88% 85%,#203e5b 0,transparent 52%),var(--bg)}.code,.symbol{color:#a7d1fd}a.action:hover{background:#427bb6}}
+html{min-height:100%;background:#dbe9f8;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;min-height:100vh;min-height:100svh;background:#dbe9f8 url("/img/bg/background.avif") center/cover no-repeat fixed;color:#333;font-family:"Chinese Quotes",Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Helvetica,Arial,"Noto Sans",sans-serif}
+.site-nav{position:fixed;inset:0 0 auto;height:50px;background:rgba(255,255,255,.5);box-shadow:2px 4px 4px rgba(0,0,0,.07);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.nav-inner{display:flex;align-items:center;width:1150px;max-width:calc(100% - 40px);height:50px;margin:auto}
+.nav-left{display:inline-flex;align-items:center;gap:8px;color:#333;text-decoration:none;font-size:16px;font-weight:500;white-space:nowrap}
+.nav-logo{display:block;width:19px;height:21px;object-fit:contain}
+main{display:grid;place-items:center;min-height:100vh;min-height:100svh;padding:74px 20px 24px;text-align:center}
+.card{width:min(100%,360px);padding:31px 24px 23px;background:rgba(255,255,255,.45);box-shadow:4px 4px 4px rgba(50,50,50,.08);border-radius:23px;backdrop-filter:blur(4px) saturate(110%);-webkit-backdrop-filter:blur(4px) saturate(110%)}
+.code{margin:0;color:#222;font-size:56px;font-weight:600;line-height:1.12;letter-spacing:-2px}
+h1{font-size:19px;font-weight:600;line-height:1.5;color:#222;margin:11px 0 8px}
+p{font-size:14px;line-height:1.6;margin:0;color:#333}
+a.action{display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin-top:13px;padding:0 10px;border-radius:5px;color:#1a5fa8;font-size:16px;font-weight:500;text-decoration:none;transition:color .18s ease}
+a.action:hover{color:#0d3f74}
+a:focus-visible{outline:2px solid rgba(55,132,207,.8);outline-offset:2px}
+@media(max-width:1220px){.nav-inner{width:85vw;max-width:85vw}}
+@media(max-width:620px){.nav-inner{width:calc(100% - 28px);max-width:calc(100% - 28px)}.nav-left{font-size:14px;gap:7px}main{padding:70px 16px 20px}.card{padding:27px 18px 18px}.code{font-size:50px}a.action{font-size:14px}}
 @media(prefers-reduced-motion:reduce){a.action{transition:none}}
 </style>
 </head>
 <body>
+<header class="site-nav"><div class="nav-inner"><a class="nav-left" href="/" aria-label="返回密码的工具箱首页"><img class="nav-logo" src="/img/icon/favicon.png" width="19" height="21" alt="">密码的工具箱</a></div></header>
 <main aria-labelledby="title">
-  <header class="brand"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2.4" fill="currentColor"/><rect x="13" y="3" width="8" height="8" rx="2.4" fill="currentColor" opacity=".55"/><rect x="3" y="13" width="8" height="8" rx="2.4" fill="currentColor" opacity=".55"/><rect x="13" y="13" width="8" height="8" rx="2.4" fill="currentColor"/></svg>MineTool</header>
-  <div class="divider" aria-hidden="true"></div>
-  <section class="content">
-    <div class="symbol" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3.5 27 8v7.5c0 6.1-4.3 10.5-11 13-6.7-2.5-11-6.9-11-13V8z"/><rect x="11.3" y="14" width="9.4" height="8" rx="2"/><path d="M13 14v-2a3 3 0 0 1 6 0v2m-3 3.5v1.4"/></svg></div>
-    <div class="code">HTTP ${status}</div>
+  <section class="card">
+    <div class="code" aria-label="HTTP ${status}">${status}</div>
     <h1 id="title">${title}</h1>
-    <p>此资源不支持直接访问。请返回 MineTool 首页，通过正常入口获取资源。</p>
-    <a class="action" href="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 9-8 9 8M5.5 9.5V21h5v-6h3v6h5V9.5"/></svg>返回首页</a>
+    <p>请通过首页获取资源。</p>
+    <a class="action" href="/">返回首页 →</a>
   </section>
-  <footer>MineTool · 工具与资源</footer>
 </main>
 </body>
 </html>`
@@ -71,6 +65,6 @@ export function blockedResponse(request, status, extraHeaders = {}) {
   headers.set('X-Content-Type-Options', 'nosniff')
   headers.set('Referrer-Policy', 'no-referrer')
   headers.set('X-Robots-Tag', 'noindex, nofollow')
-  headers.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+  headers.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
   return new Response(documentHtml(status), { status, headers })
 }
