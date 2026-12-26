@@ -9,19 +9,26 @@
         <header class="usage-heading">
           <div>
             <h1 id="usage-title">网站访问统计</h1>
-            <p>今日数据 · 北京时间</p>
+            <p>{{ state.days === 1 ? '今日数据' : periodLabel(state.days) + ' · 含今天' }} · 北京时间</p>
           </div>
-          <button class="usage-refresh" type="button" :disabled="state.busy" @click="refresh">
+          <button class="usage-refresh" type="button" :disabled="state.busy" @click="refresh()">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7.5 7.5 0 0 1 12-1l2 3M4 15l2 3a7.5 7.5 0 0 0 12-1"/></svg>
             {{ state.busy ? '刷新中' : '刷新' }}
           </button>
         </header>
 
-        <div class="usage-status" :class="{ 'status-warning': state.error }" role="status" aria-live="polite">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span v-if="state.error">{{ state.error }}{{ snapshot ? ' · 以下为上次获取的数据' : ' · 请稍后重试' }}</span>
-          <span v-else-if="!snapshot">正在获取统计…</span>
-          <span v-else>{{ state.busy ? '正在更新' : '每 30 秒更新' }} · 获取于 {{ fetchedTime }}</span>
+        <div class="usage-controls">
+          <div class="usage-periods" role="group" aria-label="统计周期">
+            <button v-for="days in periods" :key="days" type="button" :data-days="days"
+              :aria-pressed="state.days===days" :class="{ 'is-selected': state.days===days }"
+              @click="selectPeriod(days)">{{ periodLabel(days) }}</button>
+          </div>
+          <div class="usage-status" :class="{ 'status-warning': state.error }" role="status" aria-live="polite">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span v-if="state.error">{{ state.error }}{{ snapshot ? ' · 以下为该周期上次获取的数据' : ' · 请稍后重试' }}</span>
+            <span v-else-if="!snapshot">正在获取统计…</span>
+            <span v-else>{{ state.busy ? '正在更新' : '每 30 秒更新' }} · 获取于 {{ fetchedTime }}</span>
+          </div>
         </div>
 
         <div class="usage-metrics">
@@ -50,7 +57,7 @@
                 </div>
               </div>
             </template>
-            <div v-else class="chart-empty">{{ snapshot ? '今日暂无请求记录' : '等待统计数据' }}</div>
+            <div v-else class="chart-empty">{{ snapshot ? '所选周期暂无请求记录' : '等待统计数据' }}</div>
           </section>
 
           <section class="usage-panel result-panel">
@@ -86,7 +93,7 @@
               <div class="reason-track" aria-hidden="true"><i :style="{ width: percent(row.count,snapshot.blocked)+'%' }"></i></div>
             </div>
           </div>
-          <div v-else class="chart-empty reason-empty">{{ snapshot ? '今日暂无拦截记录' : '等待统计数据' }}</div>
+          <div v-else class="chart-empty reason-empty">{{ snapshot ? '所选周期暂无拦截记录' : '等待统计数据' }}</div>
         </section>
 
         <footer class="usage-footer">
@@ -102,8 +109,8 @@
 <script setup>
 import { computed, shallowRef, onMounted, onBeforeUnmount } from 'vue'
 import SiteNavigation from './SiteNavigation.vue'
-import { percent, requestRows, reasonRows, riskSummary, usageLoader } from './usage-view.mjs'
-const state = shallowRef({snapshot:null,updatedAt:null,busy:true,error:null})
+import { periods, periodLabel, percent, requestRows, reasonRows, riskSummary, usageLoader } from './usage-view.mjs'
+const state = shallowRef({days:1,snapshot:null,updatedAt:null,busy:true,error:null})
 const snapshot = computed(()=>state.value.snapshot)
 const numberFormat = new Intl.NumberFormat('zh-CN')
 const formatted = number => numberFormat.format(number)
@@ -117,7 +124,11 @@ const fetchedTime=computed(()=>state.value.updatedAt===null?'—':new Intl.DateT
 const metrics=computed(()=>{
   const s=snapshot.value
   return [
-    {key:'date',label:'统计日期',value:s?.date??'—',note:'北京时间'},
+    {
+      key:'date',label:state.value.days===1?'统计日期':'统计范围',
+      value:s?(s.range.days===1?s.date:periodLabel(s.range.days)):'—',
+      note:s&&s.range.days!==1?s.range.start+' 至 '+s.range.end:'北京时间'
+    },
     {key:'requests',label:'请求次数',value:s?formatted(s.requests):'—',note:'经过统计的站点请求'},
     {key:'blocked',label:'拦截次数',value:s?formatted(s.blocked):'—',note:'命中拦截规则'},
     {key:'downloads',label:'下载次数',value:s?formatted(s.downloads):'—',note:'票据去重'}
@@ -127,19 +138,22 @@ const requests=computed(()=>snapshot.value?requestRows(snapshot.value):[])
 const reasons=computed(()=>snapshot.value?reasonRows(snapshot.value):[])
 const assessment=computed(()=>snapshot.value?riskSummary(snapshot.value):null)
 
-let loader=null, timer=null, mounted=false, refreshing=false
+let loader=null, timer=null, mounted=false, active=null
 const stopTimer=()=>{clearTimeout(timer);timer=null}
-const refresh=async()=>{
-  if(!mounted || !loader || document.hidden || refreshing)return
-  refreshing=true;stopTimer()
-  try { await loader.refresh() } finally {
-    refreshing=false
-    if(mounted && !document.hidden){stopTimer();timer=setTimeout(refresh,30000)}
+const refresh=async(days=state.value.days)=>{
+  if(!mounted || !loader || document.hidden || active?.days===days)return
+  const task={days};active=task;stopTimer()
+  try { await loader.refresh(days) } finally {
+    if(active===task){
+      active=null
+      if(mounted && !document.hidden){stopTimer();timer=setTimeout(()=>refresh(),30000)}
+    }
   }
 }
+const selectPeriod=days=>{if(days!==state.value.days)void refresh(days)}
 const visibility=()=>{
   if(document.hidden)stopTimer()
-  else if(!refreshing)void refresh()
+  else if(!active)void refresh()
 }
 onMounted(()=>{
   mounted=true
@@ -148,7 +162,7 @@ onMounted(()=>{
   void refresh()
 })
 onBeforeUnmount(()=>{
-  mounted=false;stopTimer();loader?.dispose()
+  mounted=false;active=null;stopTimer();loader?.dispose()
   document.removeEventListener('visibilitychange',visibility)
 })
 </script>
@@ -192,9 +206,24 @@ onBeforeUnmount(()=>{
 }
 .usage-refresh:focus-visible{outline:2px solid #2c7bca;outline-offset:3px}
 .usage-refresh:disabled{cursor:default;color:#526f8a}
+.usage-controls{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 15px}
+.usage-periods{
+  display:inline-flex;align-items:center;gap:3px;padding:3px;border-radius:12px;
+  background:rgba(255,255,255,.40);border:1px solid rgba(255,255,255,.72)
+}
+.usage-periods>button{
+  font:inherit;font-size:13px;color:#466b8b;white-space:nowrap;
+  min-height:34px;padding:5px 15px;border:1px solid transparent;border-radius:8px;
+  cursor:pointer;background:transparent;transition:background-color .16s ease,color .16s ease
+}
+.usage-periods>button.is-selected{
+  color:#225888;background:rgba(255,255,255,.89);font-weight:650;
+  border-color:rgba(87,128,164,.12);box-shadow:0 1px 4px rgba(41,78,108,.12)
+}
+.usage-periods>button:focus-visible{outline:2px solid #2c7bca;outline-offset:1px}
 .usage-status{
   font-size:12px;color:#56728a;display:flex;align-items:center;gap:7px;
-  margin:14px 0 15px;min-height:18px;
+  margin:0;min-height:18px;
 }
 .status-dot,.risk-dot,.swatch{width:8px;height:8px;border-radius:50%;display:inline-block;flex:0 0 auto}
 .status-dot{background:#5a9c82}
@@ -275,6 +304,10 @@ onBeforeUnmount(()=>{
   .usage-main{padding:63px 10px 16px}
   .usage-glass{padding:13px;border-radius:20px}
   .usage-heading{gap:8px}
+  .usage-controls{flex-wrap:wrap;gap:9px;margin:12px 0}
+  .usage-periods{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));width:100%;gap:2px;padding:3px}
+  .usage-periods>button{min-width:0;min-height:44px;padding:4px 1px;font-size:12px}
+  .usage-status{width:100%}
   .usage-heading h1{font-size:24px}
   .usage-heading p{font-size:11px}
   .usage-refresh{min-width:68px;min-height:44px;padding:5px 10px}
