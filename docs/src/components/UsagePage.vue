@@ -302,6 +302,10 @@ onBeforeUnmount(()=>{
   .donut-layout{justify-content:center}
   .donut-legend{max-width:220px}
 }
+@media(min-width:541px) and (max-width:680px){
+  .usage-controls{flex-wrap:wrap;gap:9px}
+  .usage-status{width:100%}
+}
 @media(max-width:540px){
   .usage-main{padding:63px 10px 16px}
   .usage-glass{padding:13px;border-radius:20px}
