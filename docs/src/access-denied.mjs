@@ -32,15 +32,17 @@ body{margin:0;min-height:100vh;min-height:100svh;background:#dbe9f8 url("/img/bg
 .nav-left{display:inline-flex;align-items:center;gap:8px;color:#333;text-decoration:none;font-size:16px;font-weight:500;white-space:nowrap}
 .nav-logo{display:block;width:19px;height:21px;object-fit:contain}
 main{display:grid;place-items:center;min-height:100vh;min-height:100svh;padding:74px 20px 24px;text-align:center}
-.card{width:min(100%,360px);padding:31px 24px 23px;background:rgba(255,255,255,.45);box-shadow:4px 4px 4px rgba(50,50,50,.08);border-radius:23px;backdrop-filter:blur(4px) saturate(110%);-webkit-backdrop-filter:blur(4px) saturate(110%)}
-.code{margin:0;color:#222;font-size:56px;font-weight:600;line-height:1.12;letter-spacing:-2px}
-h1{font-size:19px;font-weight:600;line-height:1.5;color:#222;margin:11px 0 8px}
-p{font-size:14px;line-height:1.6;margin:0;color:#333}
-a.action{display:inline-flex;align-items:center;justify-content:center;min-height:44px;margin-top:13px;padding:0 10px;border-radius:5px;color:#1a5fa8;font-size:16px;font-weight:500;text-decoration:none;transition:color .18s ease}
-a.action:hover{color:#0d3f74}
+.card{width:min(100%,352px);padding:24px;background:rgba(255,255,255,.88);border:1px solid rgba(255,255,255,.85);border-radius:18px;box-shadow:0 8px 28px rgba(43,49,58,.12);backdrop-filter:blur(18px) saturate(110%);-webkit-backdrop-filter:blur(18px) saturate(110%);text-align:left}
+.card-heading{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.code{display:inline-flex;flex:none;align-items:center;justify-content:center;min-width:44px;padding:4px 9px;border-radius:7px;background:rgba(26,95,168,.08);color:#1a5fa8;font-size:13px;font-weight:600;line-height:20px;font-variant-numeric:tabular-nums}
+h1{font-size:22px;font-weight:600;line-height:1.4;color:#333;margin:0;letter-spacing:.01em}
+p{font-size:14px;line-height:1.6;margin:10px 0 0;color:#666}
+.card-actions{display:flex;justify-content:flex-end;margin-top:22px}
+a.action{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:8px;background:rgba(26,95,168,.09);color:#1a5fa8;font-size:14px;font-weight:500;text-decoration:none;transition:background-color .18s ease,color .18s ease}
+a.action:hover{background:rgba(26,95,168,.15);color:#0d3f74}
 a:focus-visible{outline:2px solid rgba(55,132,207,.8);outline-offset:2px}
 @media(max-width:1220px){.nav-inner{width:85vw;max-width:85vw}}
-@media(max-width:620px){.nav-inner{width:calc(100% - 28px);max-width:calc(100% - 28px)}.nav-left{font-size:14px;gap:7px}main{padding:70px 16px 20px}.card{padding:27px 18px 18px}.code{font-size:50px}a.action{font-size:14px}}
+@media(max-width:620px){.nav-inner{width:calc(100% - 28px);max-width:calc(100% - 28px)}.nav-left{font-size:14px;gap:7px}main{padding:70px 16px 20px}.card{padding:20px}.card-actions{margin-top:18px}h1{font-size:21px}}
 @media(prefers-reduced-motion:reduce){a.action{transition:none}}
 </style>
 </head>
@@ -48,10 +50,12 @@ a:focus-visible{outline:2px solid rgba(55,132,207,.8);outline-offset:2px}
 <header class="site-nav"><div class="nav-inner"><a class="nav-left" href="/" aria-label="返回密码的工具箱首页"><img class="nav-logo" src="/img/icon/favicon.png" width="19" height="21" alt="">密码的工具箱</a></div></header>
 <main aria-labelledby="title">
   <section class="card">
-    <div class="code" aria-label="HTTP ${status}">${status}</div>
-    <h1 id="title">${title}</h1>
+    <div class="card-heading">
+      <h1 id="title">${title}</h1>
+      <span class="code" aria-label="HTTP ${status}">${status}</span>
+    </div>
     <p>请通过首页获取资源。</p>
-    <a class="action" href="/">返回首页 →</a>
+    <div class="card-actions"><a class="action" href="/">返回首页<svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M4 10h11m-4-4 4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a></div>
   </section>
 </main>
 </body>

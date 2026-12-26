@@ -22,7 +22,7 @@ test('browser navigation gets branded document with original denial status and n
     assert.ok(body.includes('MineTool'))
     assert.ok(body.includes('/img/bg/background.avif'))
     assert.ok(body.includes('/img/icon/favicon.png'))
-    assert.ok(body.includes('border-radius:23px'))
+    assert.ok(body.includes('border-radius:18px'))
     assert.doesNotMatch(body,/abc123injection|<script|https?:\/\//)
   }
 })
