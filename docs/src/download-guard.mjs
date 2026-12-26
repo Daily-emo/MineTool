@@ -6,6 +6,7 @@ const LINK_SECONDS = 120
 const encoder = new TextEncoder()
 const requestTypes = ['page', 'asset', 'download', 'api', 'private']
 const blockReasons = ['private', 'asset', 'download', 'ticket', 'range', 'replay', 'origin', 'vip', 'rate']
+const allowedUsageDays = new Set(['1', '3', '7', '14', '30'])
 const detailColumns = [
   ...requestTypes.flatMap(type => [type + '_requests', type + '_blocked']),
   ...blockReasons.map(reason => 'reason_' + reason)
@@ -166,12 +167,35 @@ function detailDelta(day, item) {
     day, ...detailColumns.map(column => item.detail[column] || 0)]
 }
 
-async function usageDetail(db, day) {
-  // One SELECT reads totals and breakdown from the same D1 snapshot even while
-  // new or older deployment instances are concurrently writing daily totals.
-  const row = await sql(db, 'SELECT u.requests,u.blocked,u.downloads,' +
-    detailColumns.map(column => 'd.' + column).join(',') +
-    ' FROM (SELECT ? AS day) x LEFT JOIN mt_usage u ON u.day=x.day LEFT JOIN mt_usage_detail d ON d.day=x.day', day)
+const totalColumns = ['requests', 'blocked', 'downloads']
+const aggregateColumns = [...totalColumns, ...detailColumns]
+const summed = columns => columns.join('+')
+const typeRequests = summed(requestTypes.map(type => type + '_requests'))
+const typeBlocks = summed(requestTypes.map(type => type + '_blocked'))
+const reasonBlocks = summed(blockReasons.map(reason => 'reason_' + reason))
+// Validate each existing daily row, not only the range sum: a corrupt day
+// must not be hidden by valid values on another day or yield fake history.
+const invalidDaily = [
+  ...aggregateColumns.map(column => "(typeof(" + column + ")<>'integer' OR " + column + '<0 OR ' + column + '>9007199254740991)'),
+  'blocked>requests',
+  ...requestTypes.map(type => type + '_blocked>' + type + '_requests'),
+  '(' + typeRequests + ')>requests',
+  '(' + typeBlocks + ')>blocked',
+  'blocked-(' + typeBlocks + ')>requests-(' + typeRequests + ')',
+  '(' + typeBlocks + ')<>(' + reasonBlocks + ')'
+].join(' OR ')
+async function usageDetail(db, dates, explicitRange) {
+  // Exactly 1-30 bound calendar days. A generated day set and two LEFT JOINs
+  // handle days with no data and read totals/classification in one consistent
+  // SQL snapshot. No full history scan, write, or synthetic legacy detail.
+  const row = await sql(db, 'WITH dates(day) AS (VALUES ' + dates.map(() => '(?)').join(',') + '), daily AS (SELECT ' +
+    totalColumns.map(column => 'COALESCE(u.' + column + ',0) AS ' + column).join(',') + ',' +
+    detailColumns.map(column => 'COALESCE(d.' + column + ',0) AS ' + column).join(',') +
+    ' FROM dates x LEFT JOIN mt_usage u ON u.day=x.day LEFT JOIN mt_usage_detail d ON d.day=x.day)' +
+    ' SELECT ' + aggregateColumns.map(column => 'SUM(' + column + ') AS ' + column).join(',') +
+    ', MAX(CASE WHEN ' + invalidDaily + ' THEN 1 ELSE 0 END) AS invalid FROM daily', ...dates)
+  if (!row || row.invalid !== 0) throw Error('Inconsistent daily usage')
+  const day = dates[dates.length - 1]
   const count = key => {
     const value = row?.[key] ?? 0
     if (!Number.isSafeInteger(value) || value < 0) throw Error('Invalid usage count')
@@ -192,7 +216,9 @@ async function usageDetail(db, day) {
       blocked > requests || unclassified.blocked > unclassified.requests ||
       Object.values(types).some(item => item.blocked > item.requests) ||
       unclassified.blocked !== unclassifiedBlocked) throw Error('Inconsistent usage breakdown')
-  return { date: day, requests, blocked, downloads, types, reasons, unclassified, unclassifiedBlocked }
+  const result = { date: day, requests, blocked, downloads, types, reasons, unclassified, unclassifiedBlocked }
+  if (explicitRange) result.range = { days: dates.length, start: dates[0], end: day, timezone: 'Asia/Shanghai' }
+  return result
 }
 
 // Count only events that reached this Worker. Flush a combined daily delta
@@ -290,10 +316,16 @@ export function createGuard(entries, secret) {
     if (route === '/api/usage' || route === '/api/usage/detail') {
       const head = req.method === 'HEAD'
       if (req.method !== 'GET' && !head) return json(405, { error: 'METHOD_NOT_ALLOWED' }, { Allow: 'GET, HEAD' }, false, true)
+      const requestedDays = route === '/api/usage/detail' ? url.searchParams.getAll('days') : []
+      if (requestedDays.length > 1 || (requestedDays.length && !allowedUsageDays.has(requestedDays[0]))) {
+        return json(400, { error: 'INVALID_DAYS' }, {}, head, true)
+      }
       try {
         if (!db || usage.unavailable(db)) return json(503, { error: 'COUNTER_UNAVAILABLE' }, {}, head, true)
         if (route === '/api/usage/detail') {
-          return json(200, await usageDetail(db, day), { 'X-Usage-Consistency': 'best-effort-persisted' }, head, true)
+          const days = requestedDays.length ? Number(requestedDays[0]) : 1
+          const dates = Array.from({ length: days }, (_, index) => localDay(nowFixed - (days - 1 - index) * 86400))
+          return json(200, await usageDetail(db, dates, Boolean(requestedDays.length)), { 'X-Usage-Consistency': 'best-effort-persisted' }, head, true)
         }
         const row = await sql(db, 'SELECT requests, blocked, downloads FROM mt_usage WHERE day=?', day)
         return json(200, { date: day, requests: row?.requests ?? 0, blocked: row?.blocked ?? 0, downloads: row?.downloads ?? 0 },

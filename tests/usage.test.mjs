@@ -473,3 +473,101 @@ test('Even a >50-statement delayed flush keeps each day totals and classificatio
       reasons:blocked?{private:1}:{}}),b)
   }
 })
+
+async function rangeDetail(l, expected, days, w=l.b) {
+  await l.drain()
+  const response=await l.req(w,'/api/usage/detail?days='+days)
+  assert.equal(response.status,200)
+  assert.match(response.headers.get('cache-control'),/no-store/)
+  const raw=await response.text()
+  assert.deepEqual(JSON.parse(raw),expected)
+  assert.equal(raw,JSON.stringify(expected,null,2)+'\n')
+}
+
+test('All five inclusive China calendar periods aggregate existing rows, zeros, starts and historical unclassified',async t=>{
+  const l=await lab(t),{a,b,env,req,stat}=l
+  // UTC still Jan 1; China has crossed the year boundary to Jan 2.
+  t.mock.timers.enable({apis:['Date'],now:new Date('2027-01-01T16:00:01Z')})
+  const date='2027-01-02'
+  await detail(l,breakdown(date))
+  await env.DOWNLOAD_DB.exec([
+    "INSERT INTO mt_usage VALUES ('2027-01-03',999,999,999),('2027-01-02',2,1,3),('2027-01-01',0,0,1),('2026-12-31',5,2,1),('2026-12-30',11,4,0),('2026-12-27',2,1,1),('2026-12-26',3,0,1),('2026-12-20',7,2,2),('2026-12-19',13,3,0),('2026-12-04',17,5,1),('2026-12-03',888,888,888)",
+    "INSERT INTO mt_usage_detail(day,page_requests,private_requests,private_blocked,reason_private) VALUES ('2027-01-02',1,1,1,1),('2026-12-04',0,2,2,2)",
+    "INSERT INTO mt_usage_detail(day,api_requests,api_blocked,reason_origin) VALUES ('2026-12-31',3,1,1)",
+    "INSERT INTO mt_usage_detail(day,asset_requests,asset_blocked,reason_asset) VALUES ('2026-12-27',2,1,1)",
+    "INSERT INTO mt_usage_detail(day,page_requests) VALUES ('2026-12-26',3)",
+    "INSERT INTO mt_usage_detail(day,download_requests,download_blocked,reason_ticket) VALUES ('2026-12-20',4,1,1)"
+  ].join(';'))
+  const today=breakdown(date,{requests:2,blocked:1,downloads:3,
+    types:{page:{requests:1,blocked:0},private:{requests:1,blocked:1}},reasons:{private:1}})
+  await detail(l,today,a)
+  const three=breakdown(date,{requests:7,blocked:3,downloads:5,
+    types:{page:{requests:1,blocked:0},private:{requests:1,blocked:1},api:{requests:3,blocked:1}},
+    reasons:{private:1,origin:1},unclassified:{requests:2,blocked:1},unclassifiedBlocked:1})
+  const seven=breakdown(date,{requests:20,blocked:8,downloads:6,
+    types:{...three.types,asset:{requests:2,blocked:1}},reasons:{...three.reasons,asset:1},
+    unclassified:{requests:13,blocked:5},unclassifiedBlocked:5})
+  const fourteen=breakdown(date,{requests:30,blocked:10,downloads:9,
+    types:{...seven.types,page:{requests:4,blocked:0},download:{requests:4,blocked:1}},
+    reasons:{...seven.reasons,ticket:1},unclassified:{requests:16,blocked:6},unclassifiedBlocked:6})
+  const thirty=breakdown(date,{requests:60,blocked:18,downloads:10,
+    types:{...fourteen.types,private:{requests:3,blocked:3}},reasons:{...fourteen.reasons,private:3},
+    unclassified:{requests:44,blocked:12},unclassifiedBlocked:12})
+  const windows=[[1,date,today],[3,'2026-12-31',three],[7,'2026-12-27',seven],[14,'2026-12-20',fourteen],[30,'2026-12-04',thirty]]
+  for(const [days,start,result] of windows)
+    await rangeDetail(l,{...result,range:{days,start,end:date,timezone:'Asia/Shanghai'}},days,b)
+  const old=await req(a,'/api/usage?days=30')
+  assert.deepEqual(await old.json(),{date,requests:2,blocked:1,downloads:3})
+  // Successful reads do not self-count or rewrite source day rows.
+  await stat({date,requests:2,blocked:1,downloads:3},a)
+  const seed=await env.DOWNLOAD_DB.prepare("SELECT requests,blocked,downloads FROM mt_usage WHERE day='2026-12-03'").first()
+  assert.deepEqual({...seed},{requests:888,blocked:888,downloads:888})
+})
+
+test('Range input is strict, HEAD has no body, observer requests never add to totals',async t=>{
+  const l=await lab(t),{a,b,env,req,stat}=l
+  t.mock.timers.enable({apis:['Date'],now:beginning})
+  const date='2026-12-26'
+  for(const query of ['days=','days=0','days=2','days=31','days=-1','days=3.0','days=03','days=%203','days=3&days=3','days=3&days=7','days=true']){
+    const r=await req(a,'/api/usage/detail?'+query)
+    assert.equal(r.status,400)
+    assert.deepEqual(await r.json(),{error:'INVALID_DAYS'})
+    const head=await req(b,'/api/usage/detail/?'+query,{method:'HEAD'})
+    assert.equal(head.status,400)
+    assert.equal(head.body,null)
+  }
+  for(const days of [1,3,7,14,30]){
+    const head=await req(a,'/api/usage/detail/?days='+days,{method:'HEAD'})
+    assert.equal(head.status,200)
+    assert.equal(head.body,null)
+  }
+  const validWithoutDb={...env,DOWNLOAD_DB:undefined}
+  assert.equal((await req(a,'/api/usage/detail?days=7',{},validWithoutDb)).status,503)
+  assert.equal((await req(a,'/api/usage/detail?days=2',{},validWithoutDb)).status,400)
+  await stat({date,requests:0,blocked:0,downloads:0})
+})
+
+test('Range advances at Beijing midnight and spans leap day, not sliding hours',async t=>{
+  const l=await lab(t),{a,env,req}=l
+  const midnight=Date.parse('2028-02-29T16:00:00Z')
+  t.mock.timers.enable({apis:['Date'],now:midnight-1})
+  await detail(l,breakdown('2028-02-29'))
+  await env.DOWNLOAD_DB.exec("INSERT INTO mt_usage VALUES ('2028-02-27',1,0,0),('2028-02-28',2,1,0),('2028-02-29',3,1,0),('2028-03-01',4,1,0)")
+  const old=breakdown('2028-02-29',{requests:6,blocked:2,unclassified:{requests:6,blocked:2},unclassifiedBlocked:2})
+  await rangeDetail(l,{...old,range:{days:3,start:'2028-02-27',end:'2028-02-29',timezone:'Asia/Shanghai'}},3,a)
+  t.mock.timers.setTime(midnight)
+  const current=breakdown('2028-03-01',{requests:9,blocked:3,unclassified:{requests:9,blocked:3},unclassifiedBlocked:3})
+  await rangeDetail(l,{...current,range:{days:3,start:'2028-02-28',end:'2028-03-01',timezone:'Asia/Shanghai'}},3,a)
+})
+
+test('Corrupt day is not hidden by valid historical days in a range',async t=>{
+  const l=await lab(t),{a,env,req}=l
+  t.mock.timers.enable({apis:['Date'],now:beginning})
+  await detail(l,breakdown('2026-12-26'))
+  // The combined subtotal would appear fine: legacy 100 requests can mask
+  // a newer corrupt day with 10 classified against 2 total.
+  await env.DOWNLOAD_DB.exec("INSERT INTO mt_usage VALUES ('2026-12-24',100,20,0),('2026-12-25',2,1,0); INSERT INTO mt_usage_detail(day,page_requests) VALUES('2026-12-25',10)")
+  assert.equal((await req(a,'/api/usage/detail?days=3')).status,503)
+  assert.equal((await req(a,'/api/usage/detail?days=1')).status,200)
+  assert.equal((await req(a,'/')).status,200)
+})
