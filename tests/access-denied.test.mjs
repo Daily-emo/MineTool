@@ -23,6 +23,9 @@ test('browser navigation gets branded document with original denial status and n
     assert.ok(body.includes('/img/bg/background.avif'))
     assert.ok(body.includes('/img/icon/favicon.png'))
     assert.ok(body.includes('border-radius:18px'))
+    assert.ok(body.includes('\u6743\u9650\u4e0d\u8db3'))
+    assert.ok(body.includes('\u5411\u7ba1\u7406\u5458\u7533\u8bf7\u6743\u9650'))
+    assert.doesNotMatch(body,/class="action"/)
     assert.doesNotMatch(body,/abc123injection|<script|https?:\/\//)
   }
 })
