@@ -35,7 +35,8 @@
           <article v-for="item in metrics" :key="item.key" class="metric" :class="'metric-'+item.key">
             <span>{{ item.label }}</span>
             <strong>{{ item.value }}</strong>
-            <small>{{ item.note }}</small>
+            <small v-if="item.range" class="metric-range"><span>{{ item.range.start }}</span> <span>至 {{ item.range.end }}</span></small>
+            <small v-else>{{ item.note }}</small>
           </article>
         </div>
 
@@ -127,7 +128,7 @@ const metrics=computed(()=>{
     {
       key:'date',label:state.value.days===1?'统计日期':'统计范围',
       value:s?(s.range.days===1?s.date:periodLabel(s.range.days)):'—',
-      note:s&&s.range.days!==1?s.range.start+' 至 '+s.range.end:'北京时间'
+      range:s&&s.range.days!==1?s.range:null,note:'北京时间'
     },
     {key:'requests',label:'请求次数',value:s?formatted(s.requests):'—',note:'经过统计的站点请求'},
     {key:'blocked',label:'拦截次数',value:s?formatted(s.blocked):'—',note:'命中拦截规则'},
@@ -240,6 +241,7 @@ onBeforeUnmount(()=>{
 .metric-date>strong{font-size:24px;letter-spacing:-.02em}
 .metric-blocked>strong{color:#b05255}
 .metric>small{font-size:11px;line-height:1.4;color:#59748e;overflow-wrap:anywhere}
+.metric-range>span{display:inline-block;white-space:nowrap}
 .usage-charts{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:13px;margin-bottom:13px}
 .usage-panel{padding:18px 20px}
 .panel-title{min-height:28px;margin-bottom:15px;align-items:baseline}
