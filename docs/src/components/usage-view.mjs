@@ -51,6 +51,7 @@ export function riskSummary(s) {
   if(s.blocked && s.unclassifiedBlocked>s.blocked/2) return {tone:'neutral',label:'分类依据不足',text:'过半拦截缺少原因，无法判断流量特征。',signals}
   if(rate>=30 && signals>=5) return {tone:'high',label:'异常趋势偏高',text:'拦截率较高，且出现多次异常路径、票据或频率信号，建议关注。',signals}
   if(rate>=10 || signals>=3) return {tone:'watch',label:'建议关注',text:'观察到一定比例的拦截或多次规则触发信号。',signals}
+  if(s.unclassified.requests>s.requests/2) return {tone:'neutral',label:'分类依据不足',text:'多数请求尚未分类，暂无法综合评估。',signals}
   return {tone:'low',label:'未见明显异常趋势',text:'当前样本中的拦截率与相关规则触发较低；不代表不存在风险。',signals}
 }
 
