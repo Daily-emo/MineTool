@@ -1,10 +1,10 @@
-import { downloadName, planDownload } from "./download-http.mjs";
+import { createGuard } from "./download-guard.mjs";
 
 const SERVICE_NAME = "MineTool Pages API";
-const API_VERSION = "1.0.0";
+const API_VERSION = "1.1.0";
 
 // 构建时写入文件名、长度、校验值和有序分片列表。请求时无需再获取清单。
-const downloads = new Map(__DOWNLOADS__);
+const guard = createGuard(__DOWNLOADS__, __TICKET_KEY__);
 
 // 某些静态资源服务会忽略 Range 并返回 200。只转发需要的字节，避免整片读入内存。
 async function sliceBody(body, output, start, end) {
@@ -27,11 +27,10 @@ async function sliceBody(body, output, start, end) {
   }
 }
 
-async function fetchPart(env, origin, name, file, index, start, end) {
-  const split = file.parts.length > 0;
-  const path = split ? "/_parts/" + file.parts[index] + ".bin" : "/" + encodeURIComponent(name);
+async function fetchPart(env, origin, file, index, start, end) {
+  const path = "/_parts/" + file.parts[index] + ".bin";
   const offset = index * file.partSize;
-  const size = split ? Math.min(file.partSize, file.size - offset) : file.size;
+  const size = Math.min(file.partSize, file.size - offset);
   const from = Math.max(0, start - offset);
   const to = Math.min(size - 1, end - offset);
   const headers = new Headers({ "Accept-Encoding": "identity" });
@@ -40,7 +39,7 @@ async function fetchPart(env, origin, name, file, index, start, end) {
   const partial = response.status === 206;
   const expected = partial ? to - from + 1 : size;
   const length = response.headers.get("Content-Length");
-  if ((!partial && response.status !== 200) || !response.body ||
+  if ((!partial && response.status !== 200) || !response.body || /^text\/html\b/i.test(response.headers.get('Content-Type') || '') ||
       (length !== null && Number(length) !== expected) ||
       (partial && response.headers.get("Content-Range") !== "bytes " + from + "-" + to + "/" + size)) {
     await response.body?.cancel();
@@ -52,16 +51,14 @@ async function fetchPart(env, origin, name, file, index, start, end) {
   return output => response.body.pipeTo(output, { preventClose: true });
 }
 
-async function download(request, env, name, file) {
-  const { status, headers, start, end, length } = planDownload(
-    request.method, request.headers, name, file.size, '"' + file.etag + '"',
-  );
+async function download(request, env, file, plan) {
+  const { status, headers, start, end, length } = plan;
   if (!length) return new Response(null, { status, headers });
 
   const origin = new URL(request.url).origin;
-  const first = file.parts.length ? Math.floor(start / file.partSize) : 0;
-  const last = file.parts.length ? Math.floor(end / file.partSize) : 0;
-  const open = index => fetchPart(env, origin, name, file, index, start, end);
+  const first = Math.floor(start / file.partSize);
+  const last = Math.floor(end / file.partSize);
+  const open = index => fetchPart(env, origin, file, index, start, end);
   // 先检查首片。后续分片按需顺序读取，缺片时中断响应，避免把残缺文件当成下载成功。
   let pipe;
   try {
@@ -133,21 +130,13 @@ function getEdgeInfo(request, requestId) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const requestStartedAt = performance.now();
     const url = new URL(request.url);
 
-    // 对外使用 /文件名，同时兼容已经分享的两种旧地址。
-    const name = downloadName(url.pathname);
-    const file = downloads.get(name);
-    if (file) return download(request, env, name, file);
-    if (url.pathname.startsWith("/_parts/")) return new Response(null, { status: 404 });
-
-    // Keep all non-API traffic on Pages' static asset service.
-    if (!url.pathname.startsWith("/api/")) {
-      return env.ASSETS.fetch(request);
-    }
-
+    const response = await guard(request, env, (file, plan) => download(request, env, file, plan), undefined, ctx);
+    if (response) return response;
+    if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
     const requestId = getRequestId(request);
 
     try {

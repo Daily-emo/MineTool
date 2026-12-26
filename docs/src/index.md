@@ -361,7 +361,7 @@ body {
 <SiteNavigation>
   <template #badge>
     <img
-      v-if="isPrivUser()"
+      v-if="isVipUser"
       class="nav-vip-icon"
       src="/img/icon/VIP.svg"
       alt="admin"
@@ -380,7 +380,12 @@ body {
     class="tool-card"
     v-for="(item, index) in toolList"
     :key="item.id"
+    role="button"
     tabindex="0"
+    :aria-busy="pendingId === item.id"
+    :aria-disabled="pendingId !== null"
+    @keydown.enter.prevent="handleCardClick($event, item)"
+    @keydown.space.prevent="handleCardClick($event, item)"
     @click.prevent="handleCardClick($event, item)"
   >
     <div class="card-cover">
@@ -420,10 +425,10 @@ body {
   </div>
 </div>
 
-<div ref="notifyBoxRef" class="notification">
+<div ref="notifyBoxRef" class="notification" role="status" aria-live="polite">
   <div class="notification-header">
     <div class="notification-title-wrap">
-      <span class="notification-title">网站介绍</span>
+      <span class="notification-title">{{ noticeMessage ? '下载提示' : '网站介绍' }}</span>
     </div>
     <div class="notify-close-wrap" @click="closeNotify">
       <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24">
@@ -434,8 +439,11 @@ body {
       </div>
     </div>
     <div class="notification-content">
-      <p>本站访客部分资源需向<b>管理员</b>获取下载权限</p>
-      <p style="margin-top:6px;color:#888;">© Farewell All Rights Reserved. 2026</p>
+      <p v-if="noticeMessage">{{ noticeMessage }}</p>
+      <template v-else>
+        <p>本站访客部分资源需向<b>管理员</b>获取下载权限</p>
+        <p style="margin-top:6px;color:#888;">© Farewell All Rights Reserved. 2026</p>
+      </template>
     </div>
   </div>
 
@@ -460,10 +468,11 @@ body {
   </div>
 
 <script setup>
-import { ref, onMounted, nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { cardDownloads } from './components/card-download.mjs'
 import SiteNavigation from './components/SiteNavigation.vue'
 // 构建时预渲染卡片，首屏无需再请求 JSON。
-import toolData from './json/tool.json'
+import { data as toolData } from './cards.data.mjs'
 
 // 公告栏控制：初始折叠隐藏在屏幕外
 const announceFolded = ref(true)
@@ -491,44 +500,64 @@ const aboutTimer = ref(null)
 const OLD_NOTIFY_DEATH = 80
 const NEW_NOTIFY_DELAY = 200
 
-// ========== 特权用户判断 User=Farewell ==========
-function isPrivUser(){
-  // 预渲染期间没有 localStorage，避免生成阶段抛异常。
-  if (typeof window === 'undefined') return false
-  const u = localStorage.getItem("User")
-  return u === "Farewell"
+// Storage may be unavailable (private browsing/policy). That must not block ordinary downloads.
+function readLocal(key) {
+  try { return window.localStorage.getItem(key) } catch { return null }
+}
+function writeLocal(key, value) {
+  try { window.localStorage.setItem(key, value) } catch { /* In-memory VIP still works on this page. */ }
 }
 
-// ========== 调试控制兼容层 ==========
-// 原高频 debugger 检测会让浏览器打开开发者工具时长时间暂停，
-// 而前端脚本本身无法提供真正的防刷/鉴权能力，因此仅保留空操作兼容接口。
-function stopAntiDebug() {}
-function startAntiDebug() {}
-function initAntiDebug() {}
-
-const handleCardClick = async (e, item) => {
-  e.stopPropagation()
-  if (item.isVip && !isPrivUser() && !e.shiftKey) {
-    notifyBoxRef.value.querySelector('.notification-content').textContent = '请向管理员获取访问权限'
-    await openOneNotify(notifyBoxRef, notifyTimer, 3000)
-    return
+const isVipUser = ref(false)
+const pendingId = ref(null)
+const noticeMessage = ref('')
+let alive = false
+let noticeEpoch = 0
+let announceTimer = null
+function showTip(message) {
+  if (!alive) return
+  noticeMessage.value = message
+  void openOneNotify(notifyBoxRef, notifyTimer, 3000)
+}
+const downloads = cardDownloads({
+  issue(url, init) {
+    // Concurrent first visits in two tabs must not overwrite each other's new session cookie.
+    // Set-Cookie has been processed before fetch resolves. Scope the lock only to the POST.
+    const send = () => fetch(url, init)
+    const locks = navigator.locks
+    return locks ? locks.request('minetool:issue', { signal: init.signal }, send) : send()
+  },
+  origin: () => location.origin,
+  busy: id => { pendingId.value = id },
+  notify: showTip,
+  activate(href) {
+    const a = document.createElement('a')
+    a.href = href
+    a.download = ''
+    a.hidden = true
+    document.body.appendChild(a)
+    try { a.click() } finally { a.remove() }
   }
-
-  const a = document.createElement('a')
-  a.href = item.url
-  a.download = ''
-  a.style.display = 'none'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
+})
+function handleCardClick(event, item) {
+  event.stopPropagation()
+  if (!alive || event.repeat || pendingId.value !== null) return
+  const vip = isVipUser.value || readLocal('User') === 'Farewell' || Boolean(event.shiftKey)
+  if (item.isVip && !vip) return showTip('请向管理员获取访问权限')
+  return downloads.request(item.id, vip)
 }
 
-// ========== 关于弹窗关闭：Shift+点击解锁 ==========
-const handleAboutCloseClick = (event) => {
-  if(event.shiftKey){
-    localStorage.setItem("User","Farewell")
-    stopAntiDebug()
-    location.reload()
+const preventDefault = event => event.preventDefault()
+const restrictedEvents = ['contextmenu', 'dragstart', 'selectstart']
+function removeRestrictions() {
+  for (const type of restrictedEvents) document.removeEventListener(type, preventDefault)
+}
+// 保留单次 Shift+下载与 Shift+关闭“关于”后本地解锁；这不是服务端身份认证。
+const handleAboutCloseClick = event => {
+  if (event.shiftKey) {
+    writeLocal('User', 'Farewell')
+    isVipUser.value = true
+    removeRestrictions()
   }
   closeAboutModal()
 }
@@ -536,7 +565,7 @@ const handleAboutCloseClick = (event) => {
 // ========== 通用工具函数 ==========
 function isTipShowToday() {
   const key = 'MineToolNoticeDay'
-  const last = localStorage.getItem(key)
+  const last = readLocal(key)
   const today = new Date().toLocaleDateString('zh-CN', {
     year:'numeric',
     month:'2-digit',
@@ -552,7 +581,7 @@ function markTipShowToday() {
     month:'2-digit',
     day:'2-digit'
   }).replace(/\//g,'-')
-  localStorage.setItem(key, today)
+  writeLocal(key, today)
 }
 
 function closeOneNotify(refDom, timerRef) {
@@ -565,41 +594,32 @@ function closeOneNotify(refDom, timerRef) {
   refDom.value.classList.add('fade-out')
 }
 
-async function openOneNotify(refDom, timerRef, autoMs){
-  if(!refDom.value) return false
-  if(refDom.value.classList.contains('fade-in') && refDom.value.classList.contains('show')) return false
-
-  if(refDom === notifyBoxRef && aboutBoxRef.value?.classList.contains('fade-in')){
-    closeOneNotify(aboutBoxRef, aboutTimer)
-    await new Promise(r=>setTimeout(r,OLD_NOTIFY_DEATH))
-    await new Promise(r=>setTimeout(r,NEW_NOTIFY_DELAY))
+async function openOneNotify(refDom, timerRef, autoMs) {
+  const epoch = ++noticeEpoch
+  if (!alive || !refDom.value) return false
+  const [other, otherTimer] = refDom === aboutBoxRef ? [notifyBoxRef, notifyTimer] : [aboutBoxRef, aboutTimer]
+  if (other.value?.classList.contains('show')) {
+    closeOneNotify(other, otherTimer)
+    await new Promise(resolve => setTimeout(resolve, OLD_NOTIFY_DEATH + NEW_NOTIFY_DELAY))
   }
-  if(refDom === aboutBoxRef && notifyBoxRef.value?.classList.contains('fade-in')){
-    closeOneNotify(notifyBoxRef, notifyTimer)
-    await new Promise(r=>setTimeout(r,OLD_NOTIFY_DEATH))
-    await new Promise(r=>setTimeout(r,NEW_NOTIFY_DELAY))
-  }
-
+  if (!alive || epoch !== noticeEpoch || !refDom.value) return false
+  clearTimeout(timerRef.value)
   refDom.value.classList.remove('fade-out')
-  refDom.value.classList.add('fade-in','show')
-
-  if(autoMs>0){
-    timerRef.value = setTimeout(()=>{
-      closeOneNotify(refDom, timerRef)
-    },autoMs)
-  }
-  await new Promise(resolve => requestAnimationFrame(resolve))
+  refDom.value.classList.add('fade-in', 'show')
+  timerRef.value = autoMs ? setTimeout(() => closeOneNotify(refDom, timerRef), autoMs) : null
   return true
 }
 
-const closeNotify = ()=>{
+const closeNotify = () => {
+  ++noticeEpoch
   closeOneNotify(notifyBoxRef, notifyTimer)
 }
-const closeAboutModal = ()=>{
+const closeAboutModal = () => {
+  ++noticeEpoch
   closeOneNotify(aboutBoxRef, aboutTimer)
 }
-const openAboutModal = ()=>{
-  openOneNotify(aboutBoxRef, aboutTimer, 10000)
+const openAboutModal = () => {
+  void openOneNotify(aboutBoxRef, aboutTimer, 10000)
 }
 const handleImgErr = (e) => {
   const img = e.target
@@ -624,33 +644,28 @@ function updateAnnounceState(){
   }
 }
 
-onMounted(async () => {
-  window.__debugCtrl = { stop: stopAntiDebug, start: startAntiDebug }
-  await nextTick()
-
-  if(isPrivUser()){
-    stopAntiDebug()
-  }else{
-    initAntiDebug()
-    document.oncontextmenu = (e) => e.preventDefault()
-    document.addEventListener('dragstart', e => e.preventDefault())
-    document.addEventListener('selectstart', e => e.preventDefault())
-    // 仅保留原有下载规则；不再拦截浏览器 F12，方便排查白屏。
+onMounted(() => {
+  alive = true
+  isVipUser.value = readLocal('User') === 'Farewell'
+  if (!isVipUser.value) {
+    for (const type of restrictedEvents) document.addEventListener(type, preventDefault)
   }
-
-  if(!isTipShowToday()){
-    const opened = await openOneNotify(notifyBoxRef, notifyTimer,5000)
-    if(opened){
-      markTipShowToday()
-    }
+  if (!isTipShowToday()) {
+    void openOneNotify(notifyBoxRef, notifyTimer, 5000).then(opened => { if (opened) markTipShowToday() })
   }
-
-  // 页面挂载完成，等待2.5秒执行大屏判断，>=1600大屏才滑入公告
-  setTimeout(()=>{
-    updateAnnounceState()
-  }, 2500)
-
-  // 监听窗口缩放
+  announceTimer = setTimeout(updateAnnounceState, 2500)
   window.addEventListener('resize', updateAnnounceState)
+  window.addEventListener('pagehide', downloads.cancel)
+})
+onBeforeUnmount(() => {
+  alive = false
+  ++noticeEpoch
+  downloads.cancel()
+  clearTimeout(announceTimer)
+  clearTimeout(notifyTimer.value)
+  clearTimeout(aboutTimer.value)
+  removeRestrictions()
+  window.removeEventListener('resize', updateAnnounceState)
+  window.removeEventListener('pagehide', downloads.cancel)
 })
 </script>
