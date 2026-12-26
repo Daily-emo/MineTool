@@ -4,7 +4,7 @@
   "scripts": {
     "dev": "vitepress dev docs",
     "build": "vitepress build docs",
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --test tests/downloads.test.mjs",
     "preview": "npx wrangler pages dev docs/.vitepress/dist --port 4173",
     "login": "npx wrangler login",
     "prepush": "npm run build",

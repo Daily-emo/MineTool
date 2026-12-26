@@ -1,114 +1,100 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
-import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readdir, readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
-import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { build } from 'esbuild'
-import { createGuard, resourceKind } from '../src/download-guard.mjs'
+import { downloadName, planDownload } from '../src/download-http.mjs'
 
 const LIMIT = 25 * 1024 * 1024
 const PART_SIZE = 24 * 1024 * 1024
-const secret = () => randomBytes(32).toString('hex')
+const ignored = name => name.startsWith('.') ||
+  /\.(?:lnk|url|crdownload|part|tmp)$/i.test(name) ||
+  /^(?:desktop\.ini|thumbs\.db)$/i.test(name)
 
-// 仅发布清单中的文件，不扫描或发布 tools 中的临时文件、备份或未登记的原件。
-async function catalog(srcDir) {
-  const cards = JSON.parse(await readFile(join(srcDir, 'json/tool.json'), 'utf8'))
-  const ids = new Set()
-  const files = new Map()
-  for (const { id, isVip, url } of cards) {
-    const name = decodeURIComponent(url.slice(1))
-    if (!Number.isSafeInteger(id) || id < 1 || ids.has(id) || typeof isVip !== 'boolean' ||
-        files.has(name) || !/^[^.][^/\\:%\x00-\x1f]*\.exe$/i.test(name) ||
-        !url.startsWith('/') || /[?#]/.test(url) || resourceKind(url) !== 'download') {
-      throw Error('tool.json 中的工具 ID、权限或下载路径无效或重复：' + url)
-    }
-    const source = join(srcDir, 'tools', name)
-    const stat = await lstat(source)
-    if (!stat.isFile() || !stat.size) throw Error('无效的下载文件：' + name)
-    ids.add(id)
-    files.set(name, { id, isVip, size: stat.size, etag: stat.size + '-' + stat.mtimeMs })
-  }
-  return files
-}
-
+// 开发时只映射 tools 中真实存在的文件，普通页面和 /api/ 继续交给 VitePress。
 export const devDownloads = {
   name: 'minetool-downloads',
-  async configureServer(server) {
-    const root = server.config.root
-    const guard = createGuard(await catalog(root), secret())
+  configureServer(server) {
+    const dir = join(server.config.root, 'tools')
     server.middlewares.use(async (req, res, next) => {
+      let url
+      try { url = new URL(req.url, 'http://localhost') } catch { return next() }
+      const name = downloadName(url.pathname)
+      if (!name || ignored(name)) return next()
+      const file = join(dir, name)
+      let stat
       try {
-        const url = new URL(req.url, 'http://' + req.headers.host)
-        const kind = resourceKind(url.pathname)
-        // Vite 的虚拟模块、热更新及源文件由开发服务器自己处理。
-        if (kind === 'download' && !/\.exe$/i.test(decodeURIComponent(url.pathname))) return next()
-        if (kind === 'page' && !url.pathname.startsWith('/api/')) return next()
-        const headers = new Headers(req.headers)
-        headers.set('CF-Connecting-IP', req.socket.remoteAddress || 'local')
-        const init = { method: req.method, headers }
-        if (req.method === 'POST') Object.assign(init, { body: Readable.toWeb(req), duplex: 'half' })
-        const response = await guard(new Request(url, init), {}, (file, plan) => {
-          const { status, headers, start, end, length } = plan
-          const body = length ? Readable.toWeb(createReadStream(join(root, 'tools', file.name), { start, end })) : null
-          return new Response(body, { status, headers })
-        })
-        if (!response) return next()
-        res.writeHead(response.status, Object.fromEntries(response.headers))
-        if (!response.body || req.method === 'HEAD') return res.end()
-        await pipeline(Readable.fromWeb(response.body), res)
-      } catch (e) {
-        if (res.headersSent) res.destroy()
-        else next(e)
+        stat = await lstat(file)
+      } catch (error) {
+        return next(error.code === 'ENOENT' ? undefined : error)
       }
+      if (!stat.isFile()) return next()
+      const etag = '"' + stat.size + '-' + stat.mtimeMs + '"'
+      const plan = planDownload(req.method, new Headers(req.headers), name, stat.size, etag)
+      res.writeHead(plan.status, plan.headers)
+      if (!plan.length) return res.end()
+      const { start, end } = plan
+      await pipeline(createReadStream(file, { start, end }), res).catch(error => res.destroy(error))
     })
   }
 }
 
-async function publishTool(source, outDir, file) {
-  const { size } = file
-  const partSize = size <= LIMIT ? size : PART_SIZE
+// 每次只读取一个分片，文件内容变化后分片地址也随之改变。
+async function publishTool(source, outDir, name) {
+  const { size, mtimeMs } = await lstat(source)
   const hash = createHash('sha256')
   const parts = []
-  for (let start = 0; start < size; start += partSize) {
-    const end = Math.min(size, start + partSize) - 1
-    // 单文件与分片共用私有目录，避免静态服务回退时原始文件名仍然有效。
-    const part = randomBytes(20).toString('hex')
-    const input = createReadStream(source, { start, end })
-    input.on('data', data => hash.update(data))
-    await pipeline(input, createWriteStream(join(outDir, '_parts', part + '.bin'), { flags: 'wx' }))
-    if (input.bytesRead !== end - start + 1) throw Error('切片长度异常：' + source)
-    parts.push(part)
+  if (size <= LIMIT) {
+    await copyFile(source, join(outDir, name))
+    for await (const data of createReadStream(join(outDir, name))) hash.update(data)
+  } else {
+    const dir = join(outDir, '_parts')
+    await mkdir(dir, { recursive: true })
+    for (let start = 0; start < size; start += PART_SIZE) {
+      const end = Math.min(size, start + PART_SIZE) - 1
+      const partHash = createHash('sha256')
+      const input = createReadStream(source, { start, end })
+      input.on('data', data => { hash.update(data); partHash.update(data) })
+      const temp = join(dir, 'writing.tmp')
+      await pipeline(input, createWriteStream(temp))
+      if (input.bytesRead !== end - start + 1) throw new Error(name + ' 在切片时发生变化')
+      const id = partHash.digest('hex')
+      await rename(temp, join(dir, id + '.bin'))
+      parts.push(id)
+    }
+    console.log('[tools] ' + name + ' → ' + parts.length + ' 个分片')
   }
   const current = await lstat(source)
-  if (current.size + '-' + current.mtimeMs !== file.etag) throw Error('构建时文件已变更：' + source)
-  return { ...file, etag: hash.digest('hex'), parts, partSize }
+  if (current.size !== size || current.mtimeMs !== mtimeMs) {
+    throw new Error(name + ' 在构建过程中已被修改，请重新构建')
+  }
+  return { size, etag: hash.digest('hex'), parts, partSize: PART_SIZE }
 }
 
 export async function buildDownloads(srcDir, outDir) {
-  // Never publish a previous build's residual originals, old chunks, or raw
-  // source trees. Abort rather than deleting files from a caller-owned directory.
-  for (const entry of await readdir(outDir, { recursive: true, withFileTypes: true })) {
-    if (entry.isSymbolicLink() || /\.(?:exe|bin|map)$/i.test(entry.name) ||
-        (entry.isDirectory() && /^(?:src|tools|_parts|_worker\.js|\.git|\.vitepress)$/i.test(entry.name))) {
-      throw Error('Unexpected protected artifact in build output: ' + entry.name)
+  const tools = join(srcDir, 'tools')
+  const downloads = new Map()
+  for (const entry of await readdir(tools, { withFileTypes: true })) {
+    const { name } = entry
+    if (ignored(name)) continue
+    if (!entry.isFile() || !name.includes('.') || existsSync(join(outDir, name)) ||
+        /^(?:_worker\.js|_routes\.json|(?:index|sys|404)\.html)$/i.test(name)) {
+      throw new Error('下载文件名无效或与站点路径冲突：' + name)
+    }
+    downloads.set(name, await publishTool(join(tools, name), outDir, name))
+  }
+  const cards = JSON.parse(await readFile(join(srcDir, 'json/tool.json'), 'utf8'))
+  for (const { url } of cards) {
+    if (!url.startsWith('/') || !downloads.has(decodeURIComponent(url.slice(1)))) {
+      throw new Error('tool.json 中的下载地址没有对应的 tools 文件：' + url)
     }
   }
-  const files = await catalog(srcDir)
-  await mkdir(join(outDir, '_parts'), { recursive: true })
-  for (const [name, file] of files) {
-    if (existsSync(join(outDir, name))) throw Error('下载原件不应出现在发布根目录：' + name)
-    files.set(name, await publishTool(join(srcDir, 'tools', name), outDir, file))
-  }
-  // Force the advanced Worker to handle both public download names and private
-  // parts, even when a deployment tool would otherwise optimize static routes.
-  await writeFile(join(outDir, '_routes.json'), JSON.stringify({ version: 1, include: ['/*'], exclude: [] }) + '\n')
   await build({
     entryPoints: [join(srcDir, '_worker.js')],
     outfile: join(outDir, '_worker.js'),
     bundle: true,
     format: 'esm',
-    // 仅注入服务器 Worker，每次部署自动轮换，不进入仓库或页面资源。
-    define: { __DOWNLOADS__: JSON.stringify([...files]), __TICKET_KEY__: JSON.stringify(secret()) }
+    define: { __DOWNLOADS__: JSON.stringify([...downloads]) }
   })
 }
