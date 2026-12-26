@@ -1,4 +1,5 @@
 import { planDownload } from './download-http.mjs'
+import { blockedResponse } from './access-denied.mjs'
 
 // Pages 和本地开发共用。只有下载和统计需要数据库，页面加载不依赖 D1。
 const LINK_SECONDS = 120
@@ -245,7 +246,7 @@ export function createGuard(entries, secret) {
     const unavailable = () => json(503, { ok: false, error: 'DOWNLOAD_TEMPORARILY_UNAVAILABLE' }, { 'Retry-After': '5' }, head)
     function block(reason, status = 403, headers = {}) {
       metrics.blocked = 1
-      return new Response(null, { status, headers: { 'Cache-Control': 'private, no-store', ...headers } })
+      return blockedResponse(req, status, headers)
     }
     function denied(status, data, headers = {}) {
       metrics.blocked = 1

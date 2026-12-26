@@ -30,7 +30,7 @@ test('25 MiB 边界、跨片下载、忽略 Range 的存储服务与缺片处理
   })
   const out = join(dir, 'dist')
   for (const name of ['tools', 'json', 'dist']) await mkdir(join(dir, name))
-  for (const name of ['_worker.js', 'download-http.mjs', 'download-guard.mjs']) await copyFile(join('docs/src', name), join(dir, name))
+  for (const name of ['_worker.js', 'download-http.mjs', 'download-guard.mjs', 'access-denied.mjs']) await copyFile(join('docs/src', name), join(dir, name))
   await writeFile(join(dir, 'json/tool.json'), JSON.stringify([
     { id: 1, isVip: false, url: '/测试.exe' }, { id: 2, isVip: true, url: '/limit.exe' }
   ]))
