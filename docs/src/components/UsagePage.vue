@@ -92,7 +92,7 @@
         <footer class="usage-footer">
           <span>下载次数为票据去重后的成功传输开始次数，不是下载网络请求数，也不代表传输已完成。</span>
           <span v-if="snapshot && (snapshot.unclassified.requests || snapshot.unclassifiedBlocked)">早期统计缺少分类的信息单列为未分类，不用于推断具体访问行为。</span>
-          <span>统计仅包含到达站点 Worker 的已落库请求，不含 Cloudflare WAF 提前拦截；不提供个人访问记录。</span>
+          <span>统计仅包含到达站点 Worker 的已落库请求，不含 Cloudflare WAF 提前拦截；不提供个人访问记录。 统计页及统计接口查询不计数，页面加载的静态资源仍计入。</span>
         </footer>
       </section>
     </main>

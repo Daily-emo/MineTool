@@ -62,3 +62,10 @@ test('No fake fields on initial 503; disposing ignores late JSON response after 
   await operation;assert.equal(second.length,1);assert.equal(second[0].snapshot,null)
   assert.equal(await pending.refresh(),false)
 })
+test('Predominantly unclassified traffic cannot be assessed as low risk; observed high signals remain visible',()=>{
+  const old=readUsage({...zero(),requests:100,unclassified:{requests:100,blocked:0}})
+  assert.equal(riskSummary(old).tone,'neutral')
+  const known=fixture()
+  known.requests+=120;known.unclassified.requests=120
+  assert.equal(riskSummary(readUsage(known)).tone,'watch')
+})
