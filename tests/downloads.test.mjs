@@ -5,17 +5,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { buildDownloads } from '../docs/.vitepress/downloads.mjs'
-import { downloadName, planDownload } from '../docs/src/download-http.mjs'
+import { createGuard } from '../docs/src/download-guard.mjs'
+import { planDownload } from '../docs/src/download-http.mjs'
 
 const MiB = 1024 * 1024
 
-test('根路径、旧链接和单段 Range', () => {
-  for (const prefix of ['/', '/tools/', '/src/']) {
-    assert.equal(downloadName(prefix + 'a%20b.exe'), 'a b.exe')
-  }
-  for (const path of ['/api/health', '/img/a.png', '/a%2fb.exe', '/..%5cx.exe']) {
-    assert.equal(downloadName(path), undefined)
-  }
+test('single byte ranges and conditional requests', () => {
   const plan = (Range, extra = {}) => planDownload('GET', new Headers({ Range, ...extra }), 'a.exe', 100, '"v1"')
   assert.equal(plan('bytes=0-0').length, 1)
   assert.equal(plan('bytes=-15').start, 85)
@@ -35,18 +30,21 @@ test('25 MiB 边界、跨片下载、忽略 Range 的存储服务与缺片处理
   })
   const out = join(dir, 'dist')
   for (const name of ['tools', 'json', 'dist']) await mkdir(join(dir, name))
-  for (const name of ['_worker.js', 'download-http.mjs']) await copyFile(join('docs/src', name), join(dir, name))
-  await writeFile(join(dir, 'json/tool.json'), '[{"url":"/测试.exe"}]')
+  for (const name of ['_worker.js', 'download-http.mjs', 'download-guard.mjs']) await copyFile(join('docs/src', name), join(dir, name))
+  await writeFile(join(dir, 'json/tool.json'), JSON.stringify([
+    { id: 1, isVip: false, url: '/测试.exe' }, { id: 2, isVip: true, url: '/limit.exe' }
+  ]))
   const data = Buffer.alloc(25 * MiB + 1, 0x31)
   data.fill(0x32, 24 * MiB)
   await writeFile(join(dir, 'tools/limit.exe'), data.subarray(1))
   await writeFile(join(dir, 'tools/测试.exe'), data)
   await writeFile(join(dir, 'tools/skip.lnk'), 'shortcut')
   await buildDownloads(dir, out)
-  assert.equal((await stat(join(out, 'limit.exe'))).size, 25 * MiB)
-  assert.equal((await readdir(join(out, '_parts'))).length, 2)
-  assert.deepEqual((await readdir(out)).sort(), ['_parts', '_worker.js', 'limit.exe'])
-
+  assert.equal((await readdir(join(out, '_parts'))).length, 3)
+  assert.deepEqual((await readdir(out)).sort(), ['_parts', '_routes.json', '_worker.js'])
+  assert.deepEqual(JSON.parse(await readFile(join(out, '_routes.json'), 'utf8')), { version: 1, include: ['/*'], exclude: [] })
+  const sizes = await Promise.all((await readdir(join(out, '_parts'))).map(async name => (await stat(join(out, '_parts', name))).size))
+  assert.deepEqual(sizes.sort((a,b) => a-b), [MiB+1, 24*MiB, 25*MiB])
   // Node 不提供 workerd 的 FixedLengthStream。这里用 Web Streams 验证内容和读取范围。
   const source = await readFile(join(out, '_worker.js'), 'utf8')
   const shim = 'class FixedLengthStream extends TransformStream { constructor(){super()} }\n'
@@ -57,7 +55,28 @@ test('25 MiB 边界、跨片下载、忽略 Range 的存储服务与缺片处理
     const body = await readFile(join(out, new URL(req.url).pathname))
     return new Response(body, { headers: { 'Content-Length': String(body.length) } })
   } } }
-  const get = (init = {}) => worker.fetch(new Request('https://test.invalid/测试.exe', init), env)
+  const origin = 'https://test.invalid'
+  const req = (path, init = {}) => worker.fetch(new Request(origin + path, init), env)
+  const issue = (id = 1, vip = false) => req('/api/download', {method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({id,vip})})
+  const session = async () => {
+    const r = await issue()
+    assert.equal(r.status,200)
+    return [(await r.json()).url, r.headers.get('set-cookie').split(';')[0]]
+  }
+  assert.equal((await req('/测试.exe')).status,403)
+  assert.equal((await req('/src/测试.exe')).status,404)
+  assert.equal((await req('/tools/limit.exe')).status,404)
+  assert.equal((await req('/_parts/test.bin')).status,404)
+  assert.equal((await req('/json/tool.json')).status,404)
+  for (const body of [{id:1}, {id:1,vip:'false'}, {id:1.5,vip:false}, null]) {
+    const bad = await req('/api/download', {method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify(body)})
+    assert.equal(bad.status,400)
+  }
+  assert.equal((await issue(2)).status,403)
+  assert.equal((await issue(2,true)).status,200)
+  let [path, cookie] = await session()
+  const get = (init = {}) => req(path, {...init, headers:{cookie, ...init.headers}})
+  assert.equal((await req(path)).status,403)
   assert.equal((await get({ method: 'HEAD' })).headers.get('content-length'), String(data.length))
   assert.equal(reads, 0)
   const suffix = await get({ headers: { Range: 'bytes=-2' } })
@@ -70,5 +89,74 @@ test('25 MiB 边界、跨片下载、忽略 Range 的存储服务与缺片处理
   for await (const bytes of (await get()).body) hash.update(bytes)
   assert.equal(hash.digest('hex'), createHash('sha256').update(data).digest('hex'))
   env.ASSETS.fetch = async () => new Response(null, { status: 404 })
-  assert.equal((await get()).status, 502)
+  assert.equal((await get()).status,403) // same full transfer cannot be replayed
+  ;[path, cookie] = await session()
+  assert.equal((await get()).status,502)
+})
+
+// Run the actual D1 statements in SQLite. Two isolated guards share only the DB
+// and deployment key, as separate edge instances would. Integration on workerd is
+// a separate check, not implied by this adapter.
+test('shared counters, expiry, session binding, quotas, and unavailable D1', async t => {
+  let DatabaseSync
+  try { ({ DatabaseSync } = await import('node:sqlite')) } catch { return t.skip('requires node:sqlite') }
+  const store = new DatabaseSync(':memory:')
+  t.after(() => store.close())
+  function prepared(query, params = []) {
+    return {
+      query, bind: (...args) => prepared(query, args),
+      async first() { return store.prepare(query).get(...params) ?? null }
+    }
+  }
+  const db = { prepare: prepared, async batch(items) { for (const {query} of items) store.exec(query) } }
+  const files = [['demo.exe', { id: 1, isVip: false, size: 8, etag: 'v1' }]]
+  const a = createGuard(files, 'fixture-key-only')
+  const b = createGuard(files, 'fixture-key-only')
+  const origin = 'https://unit.invalid', epoch = 1_800_000_000
+  const call = (guard, path, init = {}, now = epoch, database = db) =>
+    guard(new Request(origin + path, init), { DOWNLOAD_DB: database }, (_,plan) =>
+      new Response(plan.length ? '12345678'.slice(plan.start, plan.end + 1) : null, {status:plan.status, headers:plan.headers}), now)
+  const ip = '192.0.2.7'
+  const issue = (guard, now = epoch, database = db) => call(guard, '/api/download', {
+    method:'POST',headers:{Origin:origin,'Content-Type':'application/json','CF-Connecting-IP':ip},
+    body:JSON.stringify({id:1,vip:false})
+  }, now, database)
+  const ticket = await issue(a)
+  assert.equal(ticket.status,200)
+  const cookie = ticket.headers.get('set-cookie').split(';')[0]
+  const {url, expiresAt} = await ticket.json()
+  const hdr = {cookie, 'CF-Connecting-IP':ip}
+  assert.equal(expiresAt, epoch + 120)
+  assert.equal((await call(b,url,{headers:{...hdr,'CF-Connecting-IP':'192.0.2.9'}})).status,403)
+  assert.equal((await call(b,url,{headers:hdr},expiresAt)).status,403)
+  const get = await call(b,url,{headers:hdr})
+  assert.equal(await get.text(),'12345678')
+  assert.equal((await call(a,url,{headers:hdr})).status,403)
+  // A rejected full replay does not consume the bytes reserved for a valid range.
+  const resumed = await call(a,url,{headers:{...hdr,Range:'bytes=4-'}})
+  assert.equal(resumed.status,206)
+  assert.equal(await resumed.text(),'5678')
+  for(let i=1;i<12;i++) assert.equal((await issue(i%2 ? b:a)).status,200)
+  assert.equal((await issue(a)).status,429)
+  assert.equal((await issue(b,epoch+60)).status,200)
+  const usage = await call(b,'/api/usage')
+  assert.deepEqual(await usage.json(),{ok:true,scope:'site',consistency:'best-effort-persisted',blockedTotal:3,blockedToday:3,day:'2027-01-15',timezone:'UTC'})
+  const head = await call(a,'/api/usage',{method:'HEAD'})
+  assert.equal(head.status,200); assert.equal(head.body,null)
+  // In a burst, 20 denied requests add 20 to the persisted count with one
+  // scheduled write, not 20 separate D1 writes. Front-end requests don't wait.
+  const work = [], context = { waitUntil: p => work.push(p) }
+  for (let i = 0; i < 20; i++) {
+    const r = await a(new Request(origin + '/src/demo'), { DOWNLOAD_DB: db }, () => assert.fail(), epoch, context)
+    assert.equal(r.status,404)
+  }
+  assert.equal(work.length,1)
+  assert.equal((await (await call(b,'/api/usage')).json()).blockedTotal,3)
+  await Promise.all(work)
+  assert.equal((await (await call(b,'/api/usage')).json()).blockedTotal,23)
+  const unavailable = {prepare(){ throw Error('backend unavailable') }}
+  assert.equal((await issue(a,epoch+120,unavailable)).status,503)
+  assert.equal((await call(a,'/api/usage',{},epoch,unavailable)).status,503)
+  assert.equal(await call(a,'/',{},epoch,unavailable),null)
+  assert.equal(await call(a,'/img/example.svg',{headers:{'Sec-Fetch-Site':'same-origin'}},epoch,unavailable),null)
 })

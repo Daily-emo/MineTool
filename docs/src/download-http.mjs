@@ -1,16 +1,7 @@
 // 开发服务器和 Pages Worker 使用相同的文件名、缓存和单段 Range 规则。
-export function downloadName(pathname) {
-  const match = /^\/(?:(?:tools|src)\/)?([^/]+)$/.exec(pathname)
-  if (!match) return
-  let name
-  try { name = decodeURIComponent(match[1]) } catch { return }
-  if (!name.includes('.') || name.startsWith('.') || /[/\\:\0]/.test(name)) return
-  return name
-}
-
 function byteRange(value, size) {
-  // 不支持多段请求时按 HTTP 语义退回完整响应。
-  if (!value || !/^bytes=/i.test(value) || value.includes(',')) return null
+  // 仅接受单段字节区间；未知和多段请求不退化成整文件传输。
+  if (!value) return null
   const match = /^bytes=(\d*)-(\d*)$/i.exec(value)
   if (!match || (!match[1] && !match[2])) return false
   const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]))
@@ -26,11 +17,13 @@ export function planDownload(method, requestHeaders, name, size, etag) {
     'Content-Type': 'application/octet-stream',
     'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(name).replace(/'/g, '%27'),
     'Accept-Ranges': 'bytes',
-    'Cache-Control': 'public, max-age=0, must-revalidate, no-transform',
+    'Cache-Control': 'private, no-store, no-transform',
+    'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
     ETag: etag
   }
-  if (requestHeaders.get('If-None-Match') === etag) return { status: 304, headers }
+  const tags = requestHeaders.get('If-None-Match')?.split(',').map(v => v.trim().replace(/^W\//, ''))
+  if (tags?.includes('*') || tags?.includes(etag)) return { status: 304, headers }
   const validator = requestHeaders.get('If-Range')
   const range = validator && validator !== etag ? null : byteRange(requestHeaders.get('Range'), size)
   if (range === false) {
