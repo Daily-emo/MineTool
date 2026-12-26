@@ -6,20 +6,36 @@ const encoder = new TextEncoder()
 const schema = [
   'CREATE TABLE IF NOT EXISTS mt_blocks (day TEXT, reason TEXT, n INTEGER NOT NULL, PRIMARY KEY(day, reason))',
   'CREATE TABLE IF NOT EXISTS mt_access (key TEXT PRIMARY KEY, expires INTEGER NOT NULL, uses INTEGER DEFAULT 0, bytes INTEGER DEFAULT 0, full INTEGER DEFAULT 0)',
-  'CREATE INDEX IF NOT EXISTS mt_expiry ON mt_access(expires)'
+  'CREATE INDEX IF NOT EXISTS mt_expiry ON mt_access(expires)',
+  'CREATE TABLE IF NOT EXISTS mt_usage (day TEXT PRIMARY KEY, requests INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, downloads INTEGER NOT NULL DEFAULT 0)',
+  'CREATE TABLE IF NOT EXISTS mt_download_starts (ticket TEXT PRIMARY KEY, day TEXT NOT NULL, expires INTEGER NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS mt_start_expiry ON mt_download_starts(expires)',
+  `CREATE TRIGGER IF NOT EXISTS mt_start_add AFTER INSERT ON mt_download_starts BEGIN
+    INSERT INTO mt_usage(day,downloads) VALUES(NEW.day,1)
+    ON CONFLICT(day) DO UPDATE SET downloads=downloads+1;
+  END`,
+  `CREATE TRIGGER IF NOT EXISTS mt_start_move AFTER UPDATE OF day ON mt_download_starts WHEN OLD.day<>NEW.day BEGIN
+    UPDATE mt_usage SET downloads=downloads-1 WHERE day=OLD.day;
+    INSERT INTO mt_usage(day,downloads) VALUES(NEW.day,1)
+    ON CONFLICT(day) DO UPDATE SET downloads=downloads+1;
+  END`
 ]
 
-async function sql(db, query, ...args) {
+async function withSchema(db, run) {
   if (!db) throw Error('Missing DOWNLOAD_DB')
-  const run = () => db.prepare(query).bind(...args).first()
   try {
     return await run()
   } catch (e) {
-    if (!/no such table: (?:main\.)?mt_(blocks|access)/i.test(e.message)) throw e
+    if (!/no such table: (?:main\.)?mt_(blocks|access|usage|download_starts)/i.test(e.message)) throw e
     await db.batch(schema.map(s => db.prepare(s)))
     return run()
   }
 }
+
+const sql = (db, query, ...args) => withSchema(db, () => db.prepare(query).bind(...args).first())
+const batch = (db, statements) => withSchema(db, () => db.batch(statements.map(
+  ([query, ...args]) => db.prepare(query).bind(...args)
+)))
 
 function hex(bytes) {
   return Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('')
@@ -27,10 +43,10 @@ function hex(bytes) {
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)))
 const digest = async value => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value))))
 const valid = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
-const dayUTC = now => new Date(now * 1000).toISOString().slice(0, 10)
+const localDay = now => new Date((now + 8 * 3600) * 1000).toISOString().slice(0, 10)
 
-function json(status, data, headers = {}, head = false) {
-  return new Response(head ? null : JSON.stringify(data), { status, headers: {
+function json(status, data, headers = {}, head = false, pretty = false) {
+  return new Response(head ? null : (pretty ? JSON.stringify(data, null, 2) + '\n' : JSON.stringify(data)), { status, headers: {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff', ...headers
@@ -107,7 +123,10 @@ async function consume(db, local, key, now, expires, limit, bytes = 0, maxBytes 
     if (!row) return false
     if (key.startsWith('r:') && row.uses === 1) {
       // Maintenance is best effort; it must not undo an already recorded reservation.
-      try { await sql(db, 'DELETE FROM mt_access WHERE key IN (SELECT key FROM mt_access WHERE expires<=? LIMIT 64) RETURNING 1', now) }
+      try { await batch(db, [
+        ['DELETE FROM mt_access WHERE key IN (SELECT key FROM mt_access WHERE expires<=? LIMIT 64)', now],
+        ['DELETE FROM mt_download_starts WHERE ticket IN (SELECT ticket FROM mt_download_starts WHERE expires<=? LIMIT 64)', now - 3600]
+      ]) }
       catch { console.warn('MineTool: quota cleanup unavailable') }
     }
     return true
@@ -119,34 +138,68 @@ async function consume(db, local, key, now, expires, limit, bytes = 0, maxBytes 
   }
 }
 
-// Coalesce concurrent denials in each edge isolate. Only numbers, not request-
-// scoped I/O promises, are shared. Counters are deliberately best effort;
-// signed tickets and their authoritative reservations never rely on these totals.
-function blockRecorder() {
+// Count only events that reached this Worker. Flush a combined daily delta
+// plus deduplicated transfer starts in one D1 transaction per isolate window.
+// The start trigger makes cross-isolate retries atomic; moving an earlier day
+// handles out-of-order flushes around midnight. Historical UTC mt_blocks rows
+// remain available but are not mixed into the new China-local counters.
+function usageRecorder() {
   const states = new WeakMap()
   async function flush(db, state) {
     const rows = [...state.pending]
     state.pending.clear()
     state.scheduled = false
-    for (const [day, count] of rows) {
-      try {
-        await sql(db, 'INSERT INTO mt_blocks(day,reason,n) VALUES(?,?,?) ON CONFLICT(day,reason) DO UPDATE SET n=n+excluded.n RETURNING n', day, 'blocked', count)
-      } catch {
-        // A timed-out commit is ambiguous: retrying would invent statistics.
-        state.retryAt = Date.now() + 5000
-        console.warn('MineTool: block counter unavailable')
+    // D1 batch uses small bound-parameter statements; a failed transaction is
+    // not blindly retried because a timed-out commit may have succeeded.
+    const statements = []
+    for (const [day, item] of rows) {
+      statements.push([`INSERT INTO mt_usage(day,requests,blocked) VALUES(?,?,?)
+        ON CONFLICT(day) DO UPDATE SET requests=requests+excluded.requests, blocked=blocked+excluded.blocked`,
+        day, item.requests, item.blocked])
+      // 30 rows = 90 parameters, under D1's 100 bound-parameter limit.
+      const starts = [...item.starts]
+      for (let i = 0; i < starts.length; i += 30) {
+        const chunk = starts.slice(i, i + 30)
+        statements.push(['INSERT INTO mt_download_starts(ticket,day,expires) VALUES' + chunk.map(() => '(?,?,?)').join(',') +
+          ' ON CONFLICT(ticket) DO UPDATE SET day=excluded.day WHERE excluded.day<mt_download_starts.day',
+          ...chunk.flatMap(([ticket, expires]) => [ticket, day, expires])])
       }
     }
+    if (!statements.length) return
+    try {
+      for (let i = 0; i < statements.length; i += 50) {
+        await batch(db, statements.slice(i, i + 50))
+      }
+      state.retryAt = 0
+    } catch {
+      state.retryAt = Date.now() + 5000
+      console.warn('MineTool: usage counter unavailable')
+    }
   }
-  return async (db, day, ctx) => {
+  const stateFor = db => {
     let state = states.get(db)
     if (!state) states.set(db, state = { pending: new Map(), scheduled: false, retryAt: 0 })
-    if (Date.now() < state.retryAt) return
-    state.pending.set(day, (state.pending.get(day) || 0) + 1)
-    if (!ctx?.waitUntil) return flush(db, state)
-    if (state.scheduled) return
-    state.scheduled = true
-    ctx.waitUntil(new Promise(resolve => setTimeout(resolve, 250)).then(() => flush(db, state)))
+    return state
+  }
+  return {
+    unavailable(db) { return Date.now() < stateFor(db).retryAt },
+    async record(db, day, metrics, ctx) {
+      const state = stateFor(db)
+      if (Date.now() < state.retryAt) return
+      const forDay = date => {
+        let row = state.pending.get(date)
+        if (!row) state.pending.set(date, row = { requests: 0, blocked: 0, starts: new Map() })
+        return row
+      }
+      const item = forDay(day)
+      item.requests += 1
+      item.blocked += metrics.blocked
+      if (metrics.start) forDay(metrics.start.day).starts.set(metrics.start.ticket, metrics.start.expires)
+      if (!ctx?.waitUntil) return flush(db, state)
+      if (state.scheduled) return
+      state.scheduled = true
+      ctx.waitUntil(new Promise(resolve => setTimeout(resolve, 250)).then(() => flush(db, state)))
+    }
   }
 }
 
@@ -154,26 +207,49 @@ export function createGuard(entries, secret) {
   const files = new Map([...entries].map(([name, f]) => [name, { ...f, name }]))
   const byId = new Map([...files.values()].map(f => [f.id, f]))
   const local = localLimits()
-  const recordBlock = blockRecorder()
+  const usage = usageRecorder()
   let key
-  let blockedTotal = 0, blockedToday = 0, lastDay = ''
-  return async function guard(req, env, serve, now = Math.floor(Date.now() / 1000), ctx) {
+  return async function guard(req, env, serve, now = () => Math.floor(Date.now() / 1000), ctx) {
+    const clock = typeof now === 'function' ? now : () => now
+    const nowFixed = clock()
     const url = new URL(req.url)
-    const path = url.pathname
+    const route = url.pathname.replace(/\/$/, '')
     const db = env.DOWNLOAD_DB
+    const day = localDay(nowFixed)
+    if (route === '/api/usage') {
+      const head = req.method === 'HEAD'
+      if (req.method !== 'GET' && !head) return json(405, { error: 'METHOD_NOT_ALLOWED' }, { Allow: 'GET, HEAD' }, false, true)
+      try {
+        if (!db || usage.unavailable(db)) return json(503, { error: 'COUNTER_UNAVAILABLE' }, {}, head, true)
+        const row = await sql(db, 'SELECT requests, blocked, downloads FROM mt_usage WHERE day=?', day)
+        return json(200, { date: day, requests: row?.requests ?? 0, blocked: row?.blocked ?? 0, downloads: row?.downloads ?? 0 },
+          { 'X-Usage-Consistency': 'best-effort-persisted' }, head, true)
+      } catch {
+        return json(503, { error: 'COUNTER_UNAVAILABLE' }, {}, head, true)
+      }
+    }
+
+    const metrics = { blocked: 0, start: null }
+    try {
+      return await handle(req, url, db, serve, nowFixed, route, metrics, clock)
+    } finally {
+      if (db) await usage.record(db, day, metrics, ctx)
+    }
+  }
+
+  async function handle(req, url, db, serve, now, route, metrics, clock) {
+    const path = url.pathname
     const read = req.method === 'GET' || req.method === 'HEAD'
-    const route = path.replace(/\/$/, '')
-    const day = dayUTC(now)
     const head = req.method === 'HEAD'
     const methodError = allow => json(405, { error: 'METHOD_NOT_ALLOWED' }, { Allow: allow }, head)
     const unavailable = () => json(503, { ok: false, error: 'DOWNLOAD_TEMPORARILY_UNAVAILABLE' }, { 'Retry-After': '5' }, head)
-    if (lastDay !== day) { lastDay = day; blockedToday = 0 }
-
-    async function block(reason, status = 403, headers = {}) {
-      blockedTotal++
-      blockedToday++
-      if (db) await recordBlock(db, day, ctx)
+    function block(reason, status = 403, headers = {}) {
+      metrics.blocked = 1
       return new Response(null, { status, headers: { 'Cache-Control': 'private, no-store', ...headers } })
+    }
+    function denied(status, data, headers = {}) {
+      metrics.blocked = 1
+      return json(status, data, headers, head)
     }
 
     const kind = resourceKind(path)
@@ -184,16 +260,6 @@ export function createGuard(entries, secret) {
       const identified = req.headers.has('Sec-Fetch-Site') || req.headers.has('Referer')
       if (!read || (identified && !sameSite(req, url)) || req.headers.get('Sec-Fetch-Mode') === 'navigate') return block('asset')
       return null
-    }
-    if (route === '/api/usage') {
-      if (!read) return methodError('GET, HEAD')
-      try {
-        const counts = db ? await sql(db, 'SELECT COALESCE(SUM(n),0) AS blockedTotal, COALESCE(SUM(CASE WHEN day=? THEN n ELSE 0 END),0) AS blockedToday FROM mt_blocks', day)
-          : { blockedTotal, blockedToday }
-        return json(200, { ok: true, scope: db ? 'site' : 'instance', consistency: db ? 'best-effort-persisted' : 'instance-local', ...counts, day, timezone: 'UTC' }, {}, head)
-      } catch {
-        return json(503, { ok: false, error: 'COUNTER_UNAVAILABLE' }, {}, head)
-      }
     }
     if (kind !== 'download' && route !== '/api/download') return null
 
@@ -218,25 +284,31 @@ export function createGuard(entries, secret) {
       const allowed = await consume(db, local, 't:' + match[1], now, expires, 24, plan.length || 0, file.size * 2, full)
       if (allowed === null) return unavailable()
       if (!allowed) return block('replay')
-      return serve(file, plan)
+      const response = await serve(file, plan)
+      // A reservation isn't a download: count only first successful body
+      // response (including a starting Range), not HEAD/304/502 or signing.
+      if (req.method === 'GET' && plan.length > 0 && response.body && (response.status === 200 || response.status === 206)) {
+        metrics.start = { ticket: match[1], expires, day: localDay(clock()) }
+      }
+      return response
     }
 
     if (req.method !== 'POST') return methodError('POST')
     if (req.headers.get('Origin') !== url.origin || (req.headers.has('Sec-Fetch-Site') && !sameSite(req, url))) {
-      return json(403, { error: 'ORIGIN_DENIED' })
+      return denied(403, { error: 'ORIGIN_DENIED' })
     }
     const params = await getParams(req)
     if (!params || !Number.isSafeInteger(params.id) || typeof params.vip !== 'boolean') return json(400, { error: 'INVALID_TOOL' })
     const file = byId.get(params.id)
     if (!file) return json(400, { error: 'INVALID_TOOL' })
     // 按站主要求保留本地 VIP 标记。这只是界面权限，不能证明真实身份。
-    if (file.isVip && params.vip !== true) return json(403, { error: 'VIP_REQUIRED' })
+    if (file.isVip && params.vip !== true) return denied(403, { error: 'VIP_REQUIRED' })
     const bucket = Math.floor(now / 60)
     const client = 'r:' + await digest(JSON.stringify([secret, ip, bucket]))
     const allowed = await consume(db, local, client, now, (bucket + 1) * 60, 12)
     if (allowed === null) return unavailable()
     if (!allowed) {
-      return json(429, { error: 'RATE_LIMITED' }, { 'Retry-After': String(60 - now % 60) })
+      return denied(429, { error: 'RATE_LIMITED' }, { 'Retry-After': String(60 - now % 60) })
     }
     const session = valid(cookie) ? cookie : random()
     const expiresAt = now + LINK_SECONDS

@@ -104,11 +104,20 @@ test('shared counters, expiry, session binding, quotas, and unavailable D1', asy
   t.after(() => store.close())
   function prepared(query, params = []) {
     return {
-      query, bind: (...args) => prepared(query, args),
+      query, params, bind: (...args) => prepared(query, args),
       async first() { return store.prepare(query).get(...params) ?? null }
     }
   }
-  const db = { prepare: prepared, async batch(items) { for (const {query} of items) store.exec(query) } }
+  const db = { prepare: prepared, async batch(items) {
+    store.exec('BEGIN')
+    try {
+      for (const {query, params} of items) store.prepare(query).run(...params)
+      store.exec('COMMIT')
+    } catch (error) {
+      store.exec('ROLLBACK')
+      throw error
+    }
+  } }
   const files = [['demo.exe', { id: 1, isVip: false, size: 8, etag: 'v1' }]]
   const a = createGuard(files, 'fixture-key-only')
   const b = createGuard(files, 'fixture-key-only')
@@ -140,7 +149,10 @@ test('shared counters, expiry, session binding, quotas, and unavailable D1', asy
   assert.equal((await issue(a)).status,429)
   assert.equal((await issue(b,epoch+60)).status,200)
   const usage = await call(b,'/api/usage')
-  assert.deepEqual(await usage.json(),{ok:true,scope:'site',consistency:'best-effort-persisted',blockedTotal:3,blockedToday:3,day:'2027-01-15',timezone:'UTC'})
+  const expectedUsage = {date:'2027-01-15',requests:19,blocked:4,downloads:1}
+  assert.equal(await usage.text(), JSON.stringify(expectedUsage, null, 2) + '\n')
+  assert.equal(usage.headers.get('Content-Type'), 'application/json; charset=utf-8')
+  assert.match(usage.headers.get('Cache-Control'), /no-store/)
   const head = await call(a,'/api/usage',{method:'HEAD'})
   assert.equal(head.status,200); assert.equal(head.body,null)
   // In a burst, 20 denied requests add 20 to the persisted count with one
@@ -151,9 +163,9 @@ test('shared counters, expiry, session binding, quotas, and unavailable D1', asy
     assert.equal(r.status,404)
   }
   assert.equal(work.length,1)
-  assert.equal((await (await call(b,'/api/usage')).json()).blockedTotal,3)
+  assert.equal((await (await call(b,'/api/usage')).json()).blocked,4)
   await Promise.all(work)
-  assert.equal((await (await call(b,'/api/usage')).json()).blockedTotal,23)
+  assert.equal((await (await call(b,'/api/usage')).json()).blocked,24)
   const unavailable = {prepare(){ throw Error('backend unavailable') }}
   assert.equal((await issue(a,epoch+120,unavailable)).status,503)
   assert.equal((await call(a,'/api/usage',{},epoch,unavailable)).status,503)
