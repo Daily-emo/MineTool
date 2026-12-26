@@ -37,13 +37,12 @@ main{display:grid;place-items:center;min-height:100vh;min-height:100svh;padding:
 .code{display:inline-flex;flex:none;align-items:center;justify-content:center;min-width:36px;padding:2px 6px;border-radius:7px;background:rgba(26,95,168,.08);color:#1a5fa8;font-size:12px;font-weight:500;line-height:18px;font-variant-numeric:tabular-nums}
 h1{font-size:20px;font-weight:600;line-height:1.4;color:#333;margin:0;letter-spacing:.01em}
 p{font-size:14px;line-height:1.6;margin:10px 0 0;color:#666}
-a:focus-visible{outline:2px solid rgba(55,132,207,.8);outline-offset:2px}
 @media(max-width:1220px){.nav-inner{width:85vw;max-width:85vw}}
 @media(max-width:620px){.nav-inner{width:calc(100% - 28px);max-width:calc(100% - 28px)}.nav-left{font-size:14px;gap:7px}main{padding:70px 16px 20px}.card{padding:20px}h1{font-size:19px}}
 </style>
 </head>
 <body>
-<header class="site-nav"><div class="nav-inner"><a class="nav-left" href="/" aria-label="返回密码的工具箱首页"><img class="nav-logo" src="/img/icon/favicon.png" width="19" height="21" alt="">密码的工具箱</a></div></header>
+<header class="site-nav"><div class="nav-inner"><span class="nav-left"><img class="nav-logo" src="/img/icon/favicon.png" width="19" height="21" alt="">密码的工具箱</span></div></header>
 <main aria-labelledby="title">
   <section class="card">
     <div class="card-heading">
