@@ -17,16 +17,17 @@ test('browser navigation gets branded document with original denial status and n
     assert.match(r.headers.get('Content-Security-Policy'),/img-src 'self'/)
     const body=await r.text()
     assert.match(body,/<html lang="zh-CN">/)
-    assert.match(body,new RegExp('HTTP '+status))
-    assert.doesNotMatch(body, /<a\b|href="\/"|http-equiv="refresh"/)
-    assert.ok(body.includes('MineTool'))
-    assert.ok(body.includes('/img/bg/background.avif'))
-    assert.ok(body.includes('/img/icon/favicon.png'))
-    assert.ok(body.includes('border-radius:18px'))
-    assert.ok(body.includes('\u6743\u9650\u4e0d\u8db3'))
-    assert.ok(body.includes('\u5411\u7ba1\u7406\u5458\u7533\u8bf7\u6743\u9650'))
-    assert.doesNotMatch(body,/class="action"/)
-    assert.doesNotMatch(body,/abc123injection|<script|https?:\/\//)
+    const title = status === 403 ? '无法直接访问' : '找不到这个页面'
+    assert.ok(body.includes('<title>'+status+' · '+title+' · MineTool</title>'))
+    assert.ok(body.includes('<h1>'+title+'</h1>'))
+    assert.match(body,new RegExp('<svg [^>]*role="img" aria-label="HTTP '+status+'"'))
+    assert.deepEqual(body.match(/<a\b[^>]*>/g), ['<a href="/">'])
+    assert.match(body,/返回工具箱<\/a>/)
+    assert.equal(r.headers.get('Referrer-Policy'),'no-referrer')
+    // Only the small site icon may require a network fetch. SVG references stay local.
+    const assets = [...body.matchAll(/(?:src|href)="([^"#]+)"/g)].map(m=>m[1])
+    assert.deepEqual([...new Set(assets)].sort(), ['/', '/img/icon/favicon.png'])
+    assert.doesNotMatch(body,/abc123injection|<script|https?:\/\/|http-equiv="refresh"|url\((?!#)|@import/i)
   }
 })
 test('HEAD, subresources, API, range and non-HTML clients keep old empty or JSON responses', async () => {

@@ -13,7 +13,11 @@ function isDocument(request) {
 }
 
 function documentHtml(status) {
-  const title = '权限不足'
+  const denied = status === 403
+  const title = denied ? '无法直接访问' : '找不到这个页面'
+  const message = denied ? '请在工具箱中找到所需工具，点击下载。' : '链接可能已失效，请从工具箱重新打开。'
+  const four = 'M77 0 0 91H99M77 0V129'
+  const three = 'M7 12C35 -9 92 -5 92 30Q92 62 49 62C110 59 111 130 50 130Q22 130 3 114'
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -21,36 +25,84 @@ function documentHtml(status) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <meta name="color-scheme" content="light">
-<title>${title} · MineTool</title>
+<title>${status} · ${title} · MineTool</title>
 <link rel="icon" href="/img/icon/favicon.png">
 <style>
 *{box-sizing:border-box}
-html{min-height:100%;background:#dbe9f8;-webkit-text-size-adjust:100%;text-size-adjust:100%}
-body{margin:0;min-height:100vh;min-height:100svh;background:#dbe9f8 url("/img/bg/background.avif") center/cover no-repeat fixed;color:#333;font-family:"Chinese Quotes",Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Helvetica,Arial,"Noto Sans",sans-serif}
-.site-nav{position:fixed;inset:0 0 auto;height:50px;background:rgba(255,255,255,.5);box-shadow:2px 4px 4px rgba(0,0,0,.07);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
-.nav-inner{display:flex;align-items:center;width:1150px;max-width:calc(100% - 40px);height:50px;margin:auto}
-.nav-left{display:inline-flex;align-items:center;gap:8px;color:#333;text-decoration:none;font-size:16px;font-weight:500;white-space:nowrap}
-.nav-logo{display:block;width:19px;height:21px;object-fit:contain}
-main{display:grid;place-items:center;min-height:100vh;min-height:100svh;padding:74px 20px 24px;text-align:center}
-.card{width:min(100%,326px);padding:24px;background:rgba(255,255,255,.88);border:1px solid rgba(255,255,255,.85);border-radius:18px;box-shadow:0 8px 28px rgba(43,49,58,.12);backdrop-filter:blur(18px) saturate(110%);-webkit-backdrop-filter:blur(18px) saturate(110%);text-align:left}
-.card-heading{display:flex;align-items:center;justify-content:space-between;gap:14px}
-.code{display:inline-flex;flex:none;align-items:center;justify-content:center;min-width:36px;padding:2px 6px;border-radius:7px;background:rgba(26,95,168,.08);color:#1a5fa8;font-size:12px;font-weight:500;line-height:18px;font-variant-numeric:tabular-nums}
-h1{font-size:20px;font-weight:600;line-height:1.4;color:#333;margin:0;letter-spacing:.01em}
-p{font-size:14px;line-height:1.6;margin:10px 0 0;color:#666}
-@media(max-width:1220px){.nav-inner{width:85vw;max-width:85vw}}
-@media(max-width:620px){.nav-inner{width:calc(100% - 28px);max-width:calc(100% - 28px)}.nav-left{font-size:14px;gap:7px}main{padding:70px 16px 20px}.card{padding:20px}h1{font-size:19px}}
+body{margin:0;background:radial-gradient(ellipse at 77% 25%,#ffedf6,transparent 59%),linear-gradient(155deg,#e8edff,#f8f5ff 48%,#e8e3ff);color:#373352;font-family:system-ui,"Microsoft YaHei",sans-serif}
+header{position:absolute;top:0;left:0;display:flex;align-items:center;gap:9px;padding:clamp(20px,3vw,42px) 5vw;font-weight:600;font-size:16px}
+.nav-logo{width:22px;height:24px;object-fit:contain}
+main{position:relative;isolation:isolate;display:grid;justify-items:center;align-content:center;min-height:100vh;min-height:100svh;padding:88px 20px 80px;text-align:center;overflow:hidden}
+.clouds{position:absolute;z-index:-1;bottom:0;width:100%;min-width:940px;max-height:26vh}
+.art{display:block;width:min(530px,100%);height:auto}
+h1{font-size:clamp(26px,4vw,34px);line-height:1.4;letter-spacing:.04em;margin:26px 0 10px}
+p{font-size:clamp(14px,2vw,16px);line-height:1.8;color:#69657f;margin:0;text-wrap:balance}
+a{display:inline-flex;align-items:center;gap:10px;margin-top:30px;padding:0 26px;height:48px;color:white;background:linear-gradient(110deg,#7160cf,#8857c5);border-radius:24px;box-shadow:0 6px 16px #7152c530,inset 0 1px 0 #ffffff38;font-size:15px;font-weight:600;text-decoration:none;transition:transform .18s,box-shadow .18s}
+a:hover{transform:translateY(-2px);box-shadow:0 9px 20px #7152c544}
+a:focus-visible{outline:3px solid #574299;outline-offset:4px}
+a:active{transform:translateY(1px)}
+@media(max-height:560px){main{padding:60px 18px 20px}.art{width:min(310px,76vh,100%)}h1{font-size:24px;margin:8px 0 4px}a{height:42px;margin-top:14px}header{padding:14px 20px;font-size:14px}}
+@media(max-height:350px){main{padding:46px 16px 12px}.art{width:min(260px,72vh,100%)}h1{font-size:21px}a{margin-top:10px}}
+@media(prefers-reduced-motion:no-preference){
+  .eyes{transform-origin:270px 94px;animation:blink 4s}
+  .sparkles{animation:shine 2s ease-in-out 2}
+  @keyframes blink{0%,30%,35%,87%,92%,100%{transform:scaleY(1)}33%,90%{transform:scaleY(.08)}}
+  @keyframes shine{50%{opacity:.45}}
+}
+@media(prefers-reduced-motion:reduce){a{transition:none}a:hover,a:active{transform:none}}
 </style>
 </head>
 <body>
-<header class="site-nav"><div class="nav-inner"><span class="nav-left"><img class="nav-logo" src="/img/icon/favicon.png" width="19" height="21" alt="">密码的工具箱</span></div></header>
-<main aria-labelledby="title">
-  <section class="card">
-    <div class="card-heading">
-      <h1 id="title">${title}</h1>
-      <span class="code" aria-label="HTTP ${status}">${status}</span>
-    </div>
-    <p>向管理员申请权限</p>
-  </section>
+<header><img class="nav-logo" src="/img/icon/favicon.png" width="22" height="24" alt="">密码的工具箱</header>
+<main>
+  <svg class="clouds" viewBox="0 0 1440 240" preserveAspectRatio="none" aria-hidden="true">
+    <path fill="#fff" opacity=".48" d="M0 0Q102 2 144 92Q238 52 319 153Q423 114 522 211Q674 161 822 227Q954 131 1064 168Q1120 66 1240 99Q1292 6 1440 17V240H0Z"/>
+    <path fill="#fff" opacity=".67" d="M0 102Q82 69 161 161Q271 140 316 218Q404 170 524 240H967Q1060 174 1157 200Q1217 125 1305 147Q1368 84 1440 94V240H0Z"/>
+  </svg>
+  <svg class="art" viewBox="0 0 540 270" role="img" aria-label="HTTP ${status}">
+    <defs>
+      <linearGradient id="ink" x2="0" y2="1"><stop stop-color="#b5a2ff"/><stop offset="1" stop-color="#8972dc"/></linearGradient>
+      <linearGradient id="rose" x2=".2" y2="1"><stop stop-color="#ffbfcd"/><stop offset="1" stop-color="#fa87ae"/></linearGradient>
+      <g id="number" fill="none" stroke-linejoin="round" stroke-linecap="round">
+        <path transform="translate(66 88)" d="${four}"/>
+        <path transform="translate(377 88)" d="${denied ? three : four}"/>
+      </g>
+      <path id="star" d="M0-16Q2-2 13 0Q2 2 0 16Q-2 2-13 0Q-2-2 0-16"/>
+    </defs>
+    <ellipse cx="270" cy="249" rx="184" ry="12" fill="#a592db" opacity=".16"/>
+    <use href="#number" stroke="#fff" stroke-width="49"/>
+    <use href="#number" stroke="#7964bf" stroke-width="36" y="4"/>
+    <use href="#number" stroke="url(#ink)" stroke-width="36"/>
+    <g class="sparkles" fill="#f6ad57"><use href="#star" x="72" y="64"/><use href="#star" x="493" y="179"/><use href="#star" transform="translate(374 43) scale(.65)"/></g>
+    <g fill="#af93ef"><use href="#star" x="459" y="39"/><use href="#star" transform="translate(31 136) scale(.6)"/><circle cx="109" cy="32" r="4"/><circle cx="513" cy="114" r="5"/></g>
+    <g fill="#fa98b8"><circle cx="46" cy="215" r="5"/><circle cx="398" cy="57" r="4"/><use href="#star" transform="translate(177 57) scale(.65)"/></g>
+    <g stroke="#594972" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" fill="#fffdfc">
+      <path d="M214 139Q168 245 240 245H300Q372 245 326 139"/>
+      <path d="M200 80Q195 49 204 24Q208 13 218 19Q236 27 250 41Q270 37 290 41Q306 26 324 19Q334 14 337 25Q345 51 340 80C372 141 325 160 270 160S168 141 200 80Z"/>
+      <path fill="#ffd1dc" stroke="none" d="M211 66Q208 47 214 31Q230 39 237 47Q222 53 211 66M329 66Q332 47 326 31Q310 39 303 47Q318 53 329 66"/>
+      <path fill="#f4eefa" stroke="none" d="M194 102Q201 148 270 148T346 102Q354 157 270 157T194 102"/>
+      <path d="m257 42 4 9m10-10 2 12m10-11-1 7" stroke="#dfd5f0" stroke-width="6"/>
+      <g stroke="none">
+        <ellipse cx="218" cy="111" rx="13" ry="7" fill="#ffc4d2"/><ellipse cx="322" cy="111" rx="13" ry="7" fill="#ffc4d2"/>
+        <g class="eyes">
+          <g fill="#514364"><ellipse cx="234" cy="94" rx="7.5" ry="10"/><ellipse cx="306" cy="94" rx="7.5" ry="10"/></g>
+          <circle cx="232" cy="90" r="2.7"/><circle cx="304" cy="90" r="2.7"/>
+        </g>
+      </g>
+      <path d="m266 101 4 3 4-3Zm4 3q-6 11-14 3m14-3q6 11 14 3" fill="none" stroke-width="3.5"/>
+      <path d="m200 101-18-4m19 15-19 4m158-15 18-4m-19 15 19 4" stroke-width="3.5"/>
+      <path d="M234 172v-16a36 36 0 0 1 72 0v16h-14v-16a22 22 0 0 0-44 0v16Z" fill="#cec5fc"/>
+      <rect x="210" y="158" width="120" height="88" rx="22" fill="url(#rose)"/>
+      <path d="M225 169Q229 166 235 166H303" stroke="#ffe2eb" stroke-width="5"/>
+      <path d="M266 204a11 11 0 1 1 8 0l3 14h-14Z" fill="#704d78" stroke="none"/>
+      <path id="paw" d="M206 165C183 167 182 201 204 204C230 208 240 173 214 166Q210 165 206 165Z"/>
+      <path id="toes" d="m198 201 2-7m8 10 2-7" stroke-width="3"/>
+      <g transform="translate(540) scale(-1 1)"><use href="#paw"/><use href="#toes"/></g>
+    </g>
+  </svg>
+  <h1>${title}</h1>
+  <p>${message}</p>
+  <a href="/"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>返回工具箱</a>
 </main>
 </body>
 </html>`
