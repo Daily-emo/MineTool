@@ -19,15 +19,18 @@ test('browser navigation gets branded document with original denial status and n
     assert.match(body,/<html lang="zh-CN">/)
     const title = status === 403 ? '无法直接访问' : '找不到这个页面'
     assert.ok(body.includes('<title>'+status+' · '+title+' · MineTool</title>'))
-    assert.ok(body.includes('<h1>'+title+'</h1>'))
+    assert.ok(body.includes('<h1 id="title">'+title+'</h1>'))
     assert.match(body,new RegExp('<svg [^>]*role="img" aria-label="HTTP '+status+'"'))
-    assert.deepEqual(body.match(/<a\b[^>]*>/g), ['<a href="/">'])
+    assert.match(body,/<nav\b[^>]*aria-label="网站导航"/)
+    assert.match(body,/<a class="nav-left" href="\/"/)
+    assert.match(body,/<a class="home" href="\/"/)
     assert.match(body,/返回工具箱<\/a>/)
     assert.equal(r.headers.get('Referrer-Policy'),'no-referrer')
-    // Only the small site icon may require a network fetch. SVG references stay local.
+    // Reuse the site's cached background and icon. SVG references stay local.
     const assets = [...body.matchAll(/(?:src|href)="([^"#]+)"/g)].map(m=>m[1])
     assert.deepEqual([...new Set(assets)].sort(), ['/', '/img/icon/favicon.png'])
-    assert.doesNotMatch(body,/abc123injection|<script|https?:\/\/|http-equiv="refresh"|url\((?!#)|@import/i)
+    assert.deepEqual(body.match(/url\((?!#)[^)]*\)/g), ['url("/img/bg/background.avif")'])
+    assert.doesNotMatch(body,/abc123injection|<script|https?:\/\/|http-equiv="refresh"|@import/i)
   }
 })
 test('HEAD, subresources, API, range and non-HTML clients keep old empty or JSON responses', async () => {
