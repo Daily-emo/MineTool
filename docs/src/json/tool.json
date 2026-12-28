@@ -179,11 +179,11 @@
     "id": 28,
     "imgName": "TaskbarMonitor.webp",
     "isVip": true,
-    "title": "【TaskbarMonitor】网速监控",
-    "version": "1.0.1",
-    "date": "2026-12-24",
-    "tag": "#任务栏、流量统计",
-    "desc": "实时显示上传、下载速度",
+    "title": "【TaskbarMonitor】任务栏监控",
+    "version": "1.1.1",
+    "date": "2026-12-28",
+    "tag": "#实时网速、历史流量",
+    "desc": "监测 CPU 和内存占用",
     "url": "/TaskbarMonitor.exe"
   }
 ]
