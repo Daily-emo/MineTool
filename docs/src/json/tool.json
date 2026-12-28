@@ -77,6 +77,17 @@
     "url": "/WiseCare365.exe"
   },
   {
+    "id": 10,
+    "imgName": "TaskbarMonitor.webp",
+    "isVip": true,
+    "title": "【TaskbarMonitor】任务栏监控",
+    "version": "1.1.1",
+    "date": "2026-12-28",
+    "tag": "#实时网速、历史流量",
+    "desc": "监测 CPU 和内存占用",
+    "url": "/TaskbarMonitor.exe"
+  },
+  {
     "id": 11,
     "imgName": "Bandizip.webp",
     "isVip": true,
@@ -174,16 +185,5 @@
     "tag": "#图标制作、格式转换",
     "desc": "提取、编辑程序图标",
     "url": "/IcoFX.exe"
-  },
-  {
-    "id": 28,
-    "imgName": "TaskbarMonitor.webp",
-    "isVip": true,
-    "title": "【TaskbarMonitor】任务栏监控",
-    "version": "1.1.1",
-    "date": "2026-12-28",
-    "tag": "#实时网速、历史流量",
-    "desc": "监测 CPU 和内存占用",
-    "url": "/TaskbarMonitor.exe"
   }
 ]
