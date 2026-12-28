@@ -11,7 +11,7 @@
     "url": "/Remote.exe"
   },
   {
-    "id": 3,
+    "id": 2,
     "imgName": "AAct.webp",
     "isVip": false,
     "title": "【AAct】系统激活",
@@ -22,7 +22,7 @@
     "url": "/AAct.exe"
   },
   {
-    "id": 4,
+    "id": 3,
     "imgName": "DrvCeo.webp",
     "isVip": false,
     "title": "【DrvCeo】驱动下载",
@@ -33,7 +33,7 @@
     "url": "/Drivers.exe"
   },
   {
-    "id": 5,
+    "id": 4,
     "imgName": "DiskGenius.webp",
     "isVip": true,
     "title": "【DiskGenius】磁盘操作",
@@ -44,7 +44,7 @@
     "url": "/DiskGenius%20Pro.exe"
   },
   {
-    "id": 6,
+    "id": 5,
     "imgName": "UninstallTool.webp",
     "isVip": true,
     "title": "【UninstallTool】软件卸载",
@@ -55,7 +55,7 @@
     "url": "/UninstallTool.exe"
   },
   {
-    "id": 7,
+    "id": 6,
     "imgName": "DismPP.webp",
     "isVip": true,
     "title": "【Dism++】系统优化备份",
@@ -66,7 +66,7 @@
     "url": "/Dism++.exe"
   },
   {
-    "id": 9,
+    "id": 7,
     "imgName": "WiseCare365.webp",
     "isVip": true,
     "title": "【WiseCare 365】系统优化",
@@ -77,7 +77,7 @@
     "url": "/WiseCare365.exe"
   },
   {
-    "id": 10,
+    "id": 8,
     "imgName": "TaskbarMonitor.webp",
     "isVip": true,
     "title": "【TaskbarMonitor】任务栏监控",
@@ -88,7 +88,7 @@
     "url": "/TaskbarMonitor.exe"
   },
   {
-    "id": 11,
+    "id": 9,
     "imgName": "Bandizip.webp",
     "isVip": true,
     "title": "【Bandizip】压缩包解压缩",
@@ -99,7 +99,7 @@
     "url": "/Bandizip.exe"
   },
   {
-    "id": 14,
+    "id": 10,
     "imgName": "Photoshop.webp",
     "isVip": true,
     "title": "【Photoshop】图像编辑",
@@ -110,7 +110,7 @@
     "url": "/Photoshop.exe"
   },
   {
-    "id": 15,
+    "id": 11,
     "imgName": "CleanThumbCache.webp",
     "isVip": true,
     "title": "【ThumbCache】缩略图清理",
@@ -121,7 +121,7 @@
     "url": "/CleanThumbCache.exe"
   },
   {
-    "id": 16,
+    "id": 12,
     "imgName": "FastCopy.webp",
     "isVip": true,
     "title": "【FastCopy】文件复制",
@@ -132,7 +132,7 @@
     "url": "/FastCopy.exe"
   },
   {
-    "id": 17,
+    "id": 13,
     "imgName": "CrystalDiskMark.webp",
     "isVip": true,
     "title": "【CrystalDisk】存储测速",
@@ -143,7 +143,7 @@
     "url": "/CrystalDiskMark.exe"
   },
   {
-    "id": 18,
+    "id": 14,
     "imgName": "CrystalDiskInfo.webp",
     "isVip": true,
     "title": "【CrystalDisk】硬盘健康度",
@@ -154,7 +154,7 @@
     "url": "/CrystalDiskInfo.exe"
   },
   {
-    "id": 24,
+    "id": 15,
     "imgName": "e.webp",
     "isVip": true,
     "title": "【易语言】中文可视化编程",
@@ -165,7 +165,7 @@
     "url": "/e.exe"
   },
   {
-    "id": 26,
+    "id": 16,
     "imgName": "Bandicam.webp",
     "isVip": true,
     "title": "【Bandicam】屏幕录制",
@@ -176,7 +176,7 @@
     "url": "/Bandicam.exe"
   },
   {
-    "id": 27,
+    "id": 17,
     "imgName": "IcoFX.webp",
     "isVip": true,
     "title": "【IcoFX】图标编辑",
