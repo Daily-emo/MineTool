@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createGuard } from '../docs/src/download-guard.mjs'
-import { blockedResponse } from '../docs/src/access-denied.mjs'
+import { createGuard } from '../docs/src/cloudflare/download-guard.mjs'
+import { blockedResponse } from '../docs/src/cloudflare/access-denied.mjs'
 const origin = 'https://example.invalid'
 const guard = createGuard([['fixture.exe',{id:1,size:1,etag:'fixture',isVip:false}]], 'fixture-key')
 const request = (path, init = {}) => new Request(origin + path, init)

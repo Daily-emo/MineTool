@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readUsage,requestRows,reasonRows,riskSummary,usageLoader } from '../docs/src/components/usage-view.mjs'
+import { readUsage,requestRows,reasonRows,riskSummary,usageLoader } from '../docs/src/pages/usage/usage-view.mjs'
 
 const fixture=()=>({
   date:'2026-12-26',requests:100,blocked:32,downloads:7,

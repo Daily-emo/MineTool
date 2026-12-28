@@ -99,7 +99,7 @@ export function resourceKind(path) {
   try { p = decodeURIComponent(path) } catch { return 'private' }
   if (/[\\%\x00-\x1f]/.test(p) || /\/\.{1,2}(?:\/|$)|\/\//.test(p) ||
       /%(?:2f|5c)/i.test(path)) return 'private'
-  if (/^\/(?:src|tools|_parts|_worker\.js|_headers|_routes\.json|\.git|\.vitepress)(?:\/|$)/i.test(p) ||
+  if (/^\/(?:src|tools|cloudflare|_parts|_worker\.js|_headers|_routes\.json|\.git|\.vitepress)(?:\/|$)/i.test(p) ||
       (/\.(?:exe|bin)(?:\/|$)/i.test(p) && !/^\/[^/]+\.exe$/i.test(p))) return 'private'
   if (/^\/json\//i.test(p) && p !== '/json/sys.json') return 'private'
   if (/^\/(?:img|assets|json)\/|^\/(?:vp-icons\.css|hashmap\.json)$/.test(p)) return 'asset'

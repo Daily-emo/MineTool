@@ -1,36 +1,46 @@
-# MineTool 资源与下载
+# MineTool 目录与维护
 
-VitePress 的项目根目录是 `docs/`，页面源目录是 `docs/src/`。推送到 `main` 后，Cloudflare Pages 自动构建并部署。以下命令在仓库根目录运行。
+VitePress 项目位于 `docs/`，源码位于 `docs/src/`。在仓库根目录执行以下命令。推送到 `main` 后，Cloudflare Pages 会自动构建并部署。
 
 | 命令 | 用途 |
 | --- | --- |
-| `npm run dev` | 开发时从磁盘直接读取工具原件，默认地址为 `http://localhost:5173/` |
-| `npm test` | 检查文件名、切片边界、断点续传和缺片处理 |
-| `npm run build` | 在 `docs/.vitepress/dist/` 生成页面、下载资源和 Worker |
-| `npm run preview` | 使用 Wrangler Pages 在 4173 端口运行上次构建的 Worker 和资源，首次使用可能需要安装 Wrangler |
-| `npm run push` | 手动发布备用命令，日常 Git 推送无需执行 |
+| `npm run dev` | 启动 VitePress 开发服务器，默认地址为 `http://localhost:5173/` |
+| `npm test` | 检查首页卡片、下载、拦截及访问统计 |
+| `npm run build` | 生成 `docs/.vitepress/dist/` |
+| `npm run preview` | 用 Wrangler Pages 在 4173 端口运行上次构建的 Worker 和静态资源 |
 
-## 目录与网址
+## 源码目录
 
-| 相对 `docs/` 的路径 | 用途 | 访问地址 |
+`src/` 根目录的三个 Markdown 文件负责页面路由。每个页面的模板、样式和交互逻辑放在对应的 Vue 组件中。
+
+| 路由 | 入口 | 页面代码 |
 | --- | --- | --- |
-| `src/index.md`、`src/sys.md` | 首页与系统镜像 | `/`、`/sys` |
-| `src/components/` | Vue 组件 | 随页面打包 |
-| `src/json/` | 卡片和镜像数据 | `/json/*.json` |
-| `src/img/` | 封面、头像、背景、图标和二维码 | `/img/…` |
-| `src/tools/` | 下载原件 | `/文件名` |
-| `src/_headers`、`src/_worker.js` | Pages 缓存规则和 Worker 源码 | 构建到发布目录根部 |
+| `/` | `src/index.md` | `src/pages/home/` 中的首页、卡片数据加载器和下载交互 |
+| `/sys` | `src/sys.md` | `src/pages/sys/` 中的系统镜像页面 |
+| `/usage` | `src/usage.md` | `src/pages/usage/` 中的统计页面、图标和数据处理 |
 
-## 新增下载
+| 相对 `docs/` 的路径 | 用途 |
+| --- | --- |
+| `src/components/` | 跨页面共用的组件，如 `SiteNavigation.vue` |
+| `src/cloudflare/` | Worker 入口、缓存规则、下载校验、统计、Range 处理和拦截页面 |
+| `src/json/` | 工具清单与系统镜像数据。仅 `sys.json` 作为独立 JSON 文件发布 |
+| `src/img/` | 封面、头像、背景、图标及二维码，对应 `/img/…` |
+| `src/tools/` | 工具原件，构建时按清单处理 |
+| `.vitepress/config.mjs` | 页面配置、静态资源复制及构建入口 |
+| `.vitepress/downloads.mjs` | 开发服务器下载处理、清单校验、切片和 Worker 打包 |
 
-1. 把原文件直接放进 `docs/src/tools/`，例如 `Remote.exe`。无需手工切片，也无需登记即可分享 `/Remote.exe`。文件名区分大小写，网址中的空格写作 `%20`。构建会跳过快捷方式、隐藏文件和常见的临时下载文件。
-2. 如需在首页展示，在 `docs/src/json/tool.json` 添加一条记录，使用唯一的 `id`。`url` 填 `/Remote.exe`，`imgName` 填 `src/img/res/` 下的实际文件名。首页默认使用 `type: Tool`、`author: Farewell` 和 `avatarName: Farewell.jpg`，有差异时再单独填写。
-3. 运行 `npm run build` 和 `npm run preview`，用 `http://localhost:4173/Remote.exe` 检查发布效果。历史链接 `/tools/Remote.exe` 和 `/src/Remote.exe` 仍可使用。
+## 维护工具卡片
 
-**放进 tools 的有效文件都会公开发布。** 首页的 VIP 按钮只控制点击行为，知道直链的人可直接下载。
+1. 将 EXE 放入 `docs/src/tools/`，将封面放入 `docs/src/img/res/`。
+2. 在 `docs/src/json/tool.json` 按展示顺序维护卡片。每张卡片使用唯一的正整数 `id`，`isVip` 使用布尔值。填写实际封面文件名和下载路径，例如 `/Remote.exe`。文件名区分大小写，路径中的空格写作 `%20`。
+3. 新增工具或变更编号、权限、路径后，重启开发服务器以重新读取下载清单。运行 `npm test` 和 `npm run build`，用 `npm run preview` 从首页点击卡片验证下载。
 
-## 切片规则
+`pages/home/cards.data.mjs` 只将展示字段传给页面。点击卡片后，浏览器向 `/api/download` 申请临时下载链接。直接访问无票据的 EXE 地址会收到 403，旧的 `/tools/` 和 `/src/` 路径返回 404。VIP 沿用本地标记，不能证明用户身份。
 
-`docs/.vitepress/downloads.mjs` 在构建阶段处理工具文件。按 [Cloudflare Pages 的单文件限制](https://developers.cloudflare.com/pages/platform/limits/#file-size)，不超过 25 MiB 的文件原样输出到发布目录根部。更大的文件按 24 MiB 切片，分片存入 `_parts/`，完整原件只留在源码目录。分片按内容散列命名，下载清单随 Worker 打包。
+## 发布目录
 
-Worker 按请求范围顺序读取分片，支持 GET、HEAD、单段 Range 和 If-Range。浏览器只需访问根路径，收到一个按原文件名保存的附件。只运行普通静态服务器无法拼接大文件。下载仍受 [Workers 的子请求与资源配额](https://developers.cloudflare.com/workers/platform/limits/#subrequests)约束，每个涉及的分片需要一次资源读取。
+构建只处理 `tool.json` 中登记的工具。不超过 25 MiB 的文件写成单片，更大的文件按 24 MiB 切片。所有分片都使用随机文件名存入 `_parts/`，Worker 根据下载清单读取分片并支持单段 Range 请求。
+
+`src/cloudflare/_headers` 复制到发布目录根部，`src/cloudflare/_worker.js` 打包为根部的 `_worker.js`，同时生成 `_routes.json`。无需手动复制源码目录或 EXE。
+
+访问统计由 Worker 从 `DOWNLOAD_DB` 绑定的 D1 数据库读取。未绑定时，`/api/usage` 和 `/api/usage/detail` 会返回 503，页面会提示统计暂不可用。

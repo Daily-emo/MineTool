@@ -7,7 +7,7 @@ title: 系统镜像
 ---
 
 <script setup>
-import SystemImagesPage from './components/SystemImagesPage.vue'
+import SystemImagesPage from './pages/sys/SystemImagesPage.vue'
 </script>
 
 <SystemImagesPage />

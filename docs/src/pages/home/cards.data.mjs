@@ -12,9 +12,9 @@ export function publicCards(cards) {
 }
 
 export default {
-  watch: ['./json/tool.json'],
+  watch: ['../../json/tool.json'],
   load() {
-    const manifest = new URL('./json/tool.json', import.meta.url)
+    const manifest = new URL('../../json/tool.json', import.meta.url)
     return publicCards(JSON.parse(readFileSync(manifest, 'utf8')))
   }
 }

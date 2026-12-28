@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { buildDownloads } from '../docs/.vitepress/downloads.mjs'
-import { createGuard } from '../docs/src/download-guard.mjs'
-import { planDownload } from '../docs/src/download-http.mjs'
+import { createGuard } from '../docs/src/cloudflare/download-guard.mjs'
+import { planDownload } from '../docs/src/cloudflare/download-http.mjs'
 
 const MiB = 1024 * 1024
 
@@ -30,7 +30,7 @@ test('25 MiB 边界、跨片下载、忽略 Range 的存储服务与缺片处理
   })
   const out = join(dir, 'dist')
   for (const name of ['tools', 'json', 'dist']) await mkdir(join(dir, name))
-  for (const name of ['_worker.js', 'download-http.mjs', 'download-guard.mjs', 'access-denied.mjs']) await copyFile(join('docs/src', name), join(dir, name))
+  await cp(new URL('../docs/src/cloudflare/', import.meta.url), join(dir, 'cloudflare'), { recursive: true })
   await writeFile(join(dir, 'json/tool.json'), JSON.stringify([
     { id: 1, isVip: false, url: '/测试.exe' }, { id: 2, isVip: true, url: '/limit.exe' }
   ]))
@@ -68,6 +68,7 @@ test('25 MiB 边界、跨片下载、忽略 Range 的存储服务与缺片处理
   assert.equal((await req('/tools/limit.exe')).status,404)
   assert.equal((await req('/_parts/test.bin')).status,404)
   assert.equal((await req('/json/tool.json')).status,404)
+  assert.equal((await req('/cloudflare/_worker.js')).status,404)
   for (const body of [{id:1}, {id:1,vip:'false'}, {id:1.5,vip:false}, null]) {
     const bad = await req('/api/download', {method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify(body)})
     assert.equal(bad.status,400)

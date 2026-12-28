@@ -143,7 +143,7 @@
 import { computed, shallowRef, onMounted, onBeforeUnmount } from 'vue'
 import UsageCat from './UsageCat.vue'
 import UsageIcon from './UsageIcon.vue'
-import SiteNavigation from './SiteNavigation.vue'
+import SiteNavigation from '../../components/SiteNavigation.vue'
 import { periods, periodLabel, percent, requestRows, reasonRows, riskSummary, usageLoader } from './usage-view.mjs'
 const state = shallowRef({days:1,snapshot:null,updatedAt:null,busy:true,error:null})
 const showReasons = shallowRef(false)

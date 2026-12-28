@@ -176,10 +176,10 @@
 
 <script setup>
 import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
-import SiteNavigation from './SiteNavigation.vue'
+import SiteNavigation from '../../components/SiteNavigation.vue'
 // 构建期直接导入：SSR 出来的 HTML 就带完整镜像列表，首屏不用等 fetch，
 // 也不会出现"正在加载… -> 卡片突然插入"的布局跳动。
-import sysCatalog from '../json/sys.json'
+import sysCatalog from '../../json/sys.json'
 
 const pickValid = (list) => (Array.isArray(list) ? list : [])
   .filter(item => item && typeof item === 'object' && item.id && item.name)

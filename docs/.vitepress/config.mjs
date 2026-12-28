@@ -17,9 +17,10 @@ export default defineConfig({
   },
   // 只将指定目录和 Pages 配置原样发布，页面和组件由 VitePress 构建。
   async buildEnd({ srcDir, outDir }) {
-    for (const entry of ['img', 'json/sys.json', '_headers']) {
+    for (const entry of ['img', 'json/sys.json']) {
       await cp(join(srcDir, entry), join(outDir, entry), { recursive: true })
     }
+    await cp(join(srcDir, 'cloudflare/_headers'), join(outDir, '_headers'))
     await buildDownloads(srcDir, outDir)
   },
   title: "密码的工具箱",

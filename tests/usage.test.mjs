@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
  */
 const marker = '12345678'
 const file = {id:1,isVip:false,size:marker.length,etag:'test-revision',parts:['fixture'],partSize:marker.length}
-const entry = fileURLToPath(new URL('../docs/src/_worker.js',import.meta.url))
+const entry = fileURLToPath(new URL('../docs/src/cloudflare/_worker.js',import.meta.url))
 const fixtureCode = (await build({
   entryPoints:[entry],bundle:true,write:false,format:'esm',
   define:{__DOWNLOADS__:JSON.stringify([['fixture.exe',file],['vip.exe',{...file,id:2,isVip:true}]]), __TICKET_KEY__:JSON.stringify('unit-test-key')}

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { build } from 'esbuild'
-import { createGuard, resourceKind } from '../src/download-guard.mjs'
+import { createGuard, resourceKind } from '../src/cloudflare/download-guard.mjs'
 
 const LIMIT = 25 * 1024 * 1024
 const PART_SIZE = 24 * 1024 * 1024
@@ -90,7 +90,7 @@ export async function buildDownloads(srcDir, outDir) {
   // source trees. Abort rather than deleting files from a caller-owned directory.
   for (const entry of await readdir(outDir, { recursive: true, withFileTypes: true })) {
     if (entry.isSymbolicLink() || /\.(?:exe|bin|map)$/i.test(entry.name) ||
-        (entry.isDirectory() && /^(?:src|tools|_parts|_worker\.js|\.git|\.vitepress)$/i.test(entry.name))) {
+        (entry.isDirectory() && /^(?:src|tools|cloudflare|_parts|_worker\.js|\.git|\.vitepress)$/i.test(entry.name))) {
       throw Error('Unexpected protected artifact in build output: ' + entry.name)
     }
   }
@@ -104,7 +104,7 @@ export async function buildDownloads(srcDir, outDir) {
   // parts, even when a deployment tool would otherwise optimize static routes.
   await writeFile(join(outDir, '_routes.json'), JSON.stringify({ version: 1, include: ['/*'], exclude: [] }) + '\n')
   await build({
-    entryPoints: [join(srcDir, '_worker.js')],
+    entryPoints: [join(srcDir, 'cloudflare/_worker.js')],
     outfile: join(outDir, '_worker.js'),
     bundle: true,
     format: 'esm',

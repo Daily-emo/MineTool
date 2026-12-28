@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { cardDownloads } from '../docs/src/components/card-download.mjs'
-import loader, { publicCards } from '../docs/src/cards.data.mjs'
+import { cardDownloads } from '../docs/src/pages/home/card-download.mjs'
+import loader, { publicCards } from '../docs/src/pages/home/cards.data.mjs'
 
 const origin = 'https://example.test'
 const good = () => Response.json({ ok: true, url: '/sample.exe?ticket=synthetic-test' })
