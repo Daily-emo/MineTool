@@ -81,8 +81,8 @@
     "imgName": "TaskbarMonitor.webp",
     "isVip": true,
     "title": "【TaskbarMonitor】任务栏监控",
-    "version": "1.1.1",
-    "date": "2026-12-28",
+    "version": "1.0.2",
+    "date": "2027-01-01",
     "tag": "#实时网速、历史流量",
     "desc": "监测 CPU 和内存占用",
     "url": "/TaskbarMonitor.exe"
