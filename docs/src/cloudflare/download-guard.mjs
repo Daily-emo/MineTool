@@ -3,6 +3,8 @@ import { blockedResponse } from './access-denied.mjs'
 
 // Pages 和本地开发共用。只有下载和统计需要数据库，页面加载不依赖 D1。
 const LINK_SECONDS = 120
+const UPDATE_FILE = 'TaskbarMonitor.exe'
+const UPDATE_PATH = '/api/update/' + UPDATE_FILE
 const encoder = new TextEncoder()
 const requestTypes = ['page', 'asset', 'download', 'api', 'private']
 const blockReasons = ['private', 'asset', 'download', 'ticket', 'range', 'replay', 'origin', 'vip', 'rate']
@@ -95,6 +97,8 @@ async function getParams(req) {
 
 // 只允许部署时列出的页面资源。阻止旧下载路径、编码别名及分片请求回落到 ASSETS。
 export function resourceKind(path) {
+  // 只对这一条原样匹配的更新地址放行，其他目录下的 EXE 仍属私有资源。
+  if (path === UPDATE_PATH) return 'download'
   let p
   try { p = decodeURIComponent(path) } catch { return 'private' }
   if (/[\\%\x00-\x1f]/.test(p) || /\/\.{1,2}(?:\/|$)|\/\//.test(p) ||
@@ -154,7 +158,7 @@ async function consume(db, local, key, now, expires, limit, bytes = 0, maxBytes 
 // public exceptions for favicon/robots, then the normal resource decision.
 function requestType(path) {
   const kind = resourceKind(path)
-  if (kind === 'private') return kind
+  if (kind === 'private' || kind === 'download') return kind
   if (path.startsWith('/api/')) return 'api'
   if (path === '/favicon.ico' || path === '/robots.txt') return 'asset'
   return kind
@@ -371,10 +375,34 @@ export function createGuard(entries, secret) {
     }
     if (kind !== 'download' && route !== '/api/download') return null
 
+    const ip = req.headers.get('CF-Connecting-IP') || 'local'
+    if (path === UPDATE_PATH) {
+      if (!read) return methodError('GET, HEAD')
+      const file = files.get(UPDATE_FILE)
+      if (!file || url.search) return block('download', 404)
+      const plan = planDownload(req.method, req.headers, file.name, file.size, '"' + file.etag + '"')
+      if (plan.status === 416) return block('range', 416, plan.headers)
+
+      // 更新器没有浏览器会话。按 IP 单独限制每分钟请求数及所有 Range 的累计字节。
+      const bucket = Math.floor(now / 60)
+      const expires = (bucket + 1) * 60
+      const client = 'r:update:' + await digest(JSON.stringify([secret, ip, bucket]))
+      const allowed = await consume(db, local, client, now, expires, 12, plan.length || 0, file.size * 4)
+      if (allowed === null) return unavailable()
+      if (!allowed) return block('rate', 429, { 'Retry-After': String(expires - now) })
+
+      if (/^\d+\.\d+\.\d+$/.test(file.version)) plan.headers['X-Update-Version'] = file.version
+      const response = await serve(file, plan)
+      // 直链无票据，只计从第 0 字节成功开始的传输，续传、HEAD 和 304 不重复计数。
+      if (plan.start === 0 && plan.length > 0 && response.body && (response.status === 200 || response.status === 206)) {
+        metrics.start = { ticket: 'u:' + random(), expires, day: localDay(clock()) }
+      }
+      return response
+    }
+
     const secure = url.protocol === 'https:'
     const cookieName = secure ? '__Host-mt' : 'mt_dev'
     const cookie = req.headers.get('Cookie')?.split(';').map(s => s.trim()).find(s => s.startsWith(cookieName + '='))?.slice(cookieName.length + 1)
-    const ip = req.headers.get('CF-Connecting-IP') || 'local'
     key ??= crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
     const payload = (file, session, ticket) => encoder.encode(JSON.stringify(
       [url.origin, file.name, file.etag, session, ip, ticket]))

@@ -14,7 +14,10 @@ const file = {id:1,isVip:false,size:marker.length,etag:'test-revision',parts:['f
 const entry = fileURLToPath(new URL('../docs/src/cloudflare/_worker.js',import.meta.url))
 const fixtureCode = (await build({
   entryPoints:[entry],bundle:true,write:false,format:'esm',
-  define:{__DOWNLOADS__:JSON.stringify([['fixture.exe',file],['vip.exe',{...file,id:2,isVip:true}]]), __TICKET_KEY__:JSON.stringify('unit-test-key')}
+  define:{__DOWNLOADS__:JSON.stringify([
+    ['fixture.exe',file], ['vip.exe',{...file,id:2,isVip:true}],
+    ['TaskbarMonitor.exe',{...file,id:8,isVip:true,version:'1.0.2'}]
+  ]), __TICKET_KEY__:JSON.stringify('unit-test-key')}
 })).outputFiles[0].text
 const shim = 'class FixedLengthStream extends TransformStream { constructor(length) { let seen=0; super({transform(chunk,ctl){seen+=chunk.byteLength;ctl.enqueue(chunk)},flush(){if(seen!==length)throw Error("fixture truncated")}}) } }\n'
 let instance = 0
@@ -106,6 +109,74 @@ async function lab(t) {
   return {env,a,b,req,drain,stat,issue,download,failStorage,holdOpen}
 }
 const beginning = new Date('2026-12-26T15:59:00Z')
+const updatePath = '/api/update/TaskbarMonitor.exe'
+
+test('TaskbarMonitor updater receives the EXE directly, with version, conditional requests and resume', async t => {
+  const {a,b,req,stat,failStorage}=await lab(t)
+  t.mock.timers.enable({apis:['Date'],now:beginning})
+  const head=await req(a,updatePath,{method:'HEAD'})
+  assert.equal(head.status,200)
+  assert.equal(head.body,null)
+  assert.equal(head.headers.get('Content-Length'),String(marker.length))
+  assert.equal(head.headers.get('X-Update-Version'),'1.0.2')
+  assert.equal(head.headers.get('ETag'),'"test-revision"')
+  const unchanged=await req(a,updatePath,{headers:{'If-None-Match':'"test-revision"'}})
+  assert.equal(unchanged.status,304)
+  const full=await req(b,updatePath)
+  assert.equal(full.status,200)
+  assert.equal(full.headers.get('Content-Type'),'application/octet-stream')
+  assert.match(full.headers.get('Content-Disposition'),/TaskbarMonitor\.exe$/)
+  assert.equal(full.headers.has('Location'),false)
+  assert.equal(full.headers.has('Set-Cookie'),false)
+  assert.equal(await full.text(),marker)
+  const part=await req(a,updatePath,{headers:{Range:'bytes=3-5'}})
+  assert.equal(part.status,206)
+  assert.equal(part.headers.get('Content-Range'),'bytes 3-5/8')
+  assert.equal(await part.text(),'456')
+  assert.equal((await req(a,updatePath,{headers:{Range:'bytes=12-'}})).status,416)
+  failStorage(true)
+  assert.equal((await req(b,updatePath)).status,502)
+  await stat({date:'2026-12-26',requests:6,blocked:1,downloads:1})
+  const detail=await (await req(b,'/api/usage/detail')).json()
+  assert.deepEqual(detail.types.download,{requests:6,blocked:1})
+  assert.equal(detail.reasons.range,1)
+})
+
+test('Only the exact updater path is public, not the card route, other files or query selectors', async t => {
+  const {a,req}=await lab(t)
+  assert.equal((await req(a,'/TaskbarMonitor.exe')).status,403)
+  for (const path of ['/api/update/vip.exe','/api/update/TaskbarMonitor.exe/','/api/update/%54askbarMonitor.exe',updatePath+'?id=2']) {
+    assert.equal((await req(a,path)).status,404)
+  }
+  const post=await req(a,updatePath,{method:'POST'})
+  assert.equal(post.status,405)
+  assert.equal(post.headers.get('Allow'),'GET, HEAD')
+  const ticket=await req(a,'/api/download',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({id:8,vip:false})})
+  assert.equal(ticket.status,403)
+})
+
+test('Updater quotas cover ranges across Workers, independent of the ticket endpoint and other clients', async t => {
+  const {a,b,req,issue,env,drain}=await lab(t)
+  t.mock.timers.enable({apis:['Date'],now:beginning})
+  for (const w of [a,b,a,b]) {
+    const file=await req(w,updatePath,{headers:{Range:'bytes=0-'}})
+    assert.equal(file.status,206)
+    assert.equal(await file.text(),marker)
+  }
+  const capped=await req(a,updatePath)
+  assert.equal(capped.status,429)
+  assert.equal(capped.headers.get('Retry-After'),'60')
+  await issue(b)
+  const other={method:'HEAD',headers:{'CF-Connecting-IP':'192.0.2.19'}}
+  for (let i=0;i<12;i++) assert.equal((await req(b,updatePath,other)).status,200)
+  assert.equal((await req(a,updatePath,other)).status,429)
+  await drain()
+  t.mock.timers.tick(60000)
+  assert.equal(await (await req(b,updatePath)).text(),marker)
+  const offline={...env, DOWNLOAD_DB:{prepare(){throw Error('D1 unavailable')}}}
+  assert.equal((await req(a,updatePath,{},offline)).status,503)
+})
+
 async function within(promise,ms=3000) {
   let timer
   try {

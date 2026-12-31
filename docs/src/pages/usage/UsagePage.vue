@@ -128,7 +128,7 @@
           <summary><UsageIcon name="info" />统计说明<UsageIcon name="chevron" /></summary>
           <ul>
             <li>按北京时间统计，所选周期包含今天。统计页和统计接口查询不计数，页面加载的静态资源仍计入。</li>
-            <li>每张下载票据仅在首次成功开始传输时计数一次。下载次数无法反映传输是否完成。</li>
+            <li>卡片下载按票据去重。更新直链从文件开头成功传输时计一次，续传不重复计数。下载次数无法反映传输是否完成。</li>
             <li>拦截原因的占比按全部拦截次数计算。正常请求也可能触发规则，风险评估仅供参考。</li>
             <li v-if="snapshot && (snapshot.unclassified.requests || snapshot.unclassifiedBlocked)">早期缺少分类的记录单列为未分类，无从推断具体访问行为。</li>
             <li>数据仅包含到达站点 Worker 且已写入数据库的请求，Cloudflare WAF 提前拦截的请求不计入。此页仅展示汇总数据。</li>

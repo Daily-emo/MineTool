@@ -35,7 +35,17 @@ VitePress 项目位于 `docs/`，源码位于 `docs/src/`。在仓库根目录�
 2. 在 `docs/src/json/tool.json` 按展示顺序维护卡片。每张卡片使用唯一的正整数 `id`，`isVip` 使用布尔值。填写实际封面文件名和下载路径，例如 `/Remote.exe`。文件名区分大小写，路径中的空格写作 `%20`。
 3. 新增工具或变更编号、权限、路径后，重启开发服务器以重新读取下载清单。运行 `npm test` 和 `npm run build`，用 `npm run preview` 从首页点击卡片验证下载。
 
-`pages/home/cards.data.mjs` 只将展示字段传给页面。点击卡片后，浏览器向 `/api/download` 申请临时下载链接。直接访问无票据的 EXE 地址会收到 403，旧的 `/tools/` 和 `/src/` 路径返回 404。VIP 沿用本地标记，不能证明用户身份。
+`pages/home/cards.data.mjs` 只将展示字段传给页面。点击卡片后，浏览器向 `/api/download` 申请临时下载链接。直接访问根目录下无票据的 EXE 地址会收到 403，旧的 `/tools/` 和 `/src/` 路径返回 404。VIP 沿用本地标记，不能证明用户身份。
+
+## TaskbarMonitor 更新直链
+
+固定地址为 [https://minetool.pages.dev/api/update/TaskbarMonitor.exe](https://minetool.pages.dev/api/update/TaskbarMonitor.exe)。此地址公开提供当前部署的 TaskbarMonitor，免票据、Cookie 和 VIP 校验。它不接受查询参数或其他文件名。
+
+- 用 `HEAD` 获取 `X-Update-Version`、`Content-Length` 和 `ETag`。版本来自 `tool.json`，生产环境的 ETag 是带双引号的文件 SHA-256。
+- 用 `GET` 直接下载 EXE，支持单段 Range、If-Range 和 If-None-Match。更新器应核对预期版本和可信发布清单中的摘要，再替换本地程序。
+- 每个 IP 每个自然分钟最多 12 次有效请求，累计传输上限为 4 倍文件大小，超限返回 429 和 `Retry-After`。此额度独立于首页下载。统计页按从文件开头成功发起的传输计次。
+
+后续更新时同步替换 `src/tools/TaskbarMonitor.exe` 和卡片版本、日期即可。客户端需要自行配置此下载源。
 
 ## 发布目录
 
