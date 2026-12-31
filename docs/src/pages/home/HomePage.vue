@@ -195,12 +195,8 @@ const downloads = cardDownloads({
   busy: id => { pendingId.value = id },
   notify: showTip,
   activate(href) {
-    const a = document.createElement('a')
-    a.href = href
-    a.download = ''
-    a.hidden = true
-    document.body.appendChild(a)
-    try { a.click() } finally { a.remove() }
+    // 浏览器原生显示加载状态，服务端的 attachment 响应让下载留在当前页。
+    window.location.assign(href)
   }
 })
 function handleCardClick(event, item) {
