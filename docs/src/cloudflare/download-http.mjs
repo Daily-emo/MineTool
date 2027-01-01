@@ -13,9 +13,11 @@ export function planDownload(method, requestHeaders, name, size, etag) {
   if (method !== 'GET' && method !== 'HEAD') {
     return { status: 405, headers: { Allow: 'GET, HEAD' } }
   }
+  // 老版 IE 读取 ASCII filename，现代浏览器优先使用 UTF-8 filename*。
+  const fallback = /^[a-z0-9 ._()+-]+\.exe$/i.test(name) ? name : 'MineTool.exe'
   const headers = {
     'Content-Type': 'application/octet-stream',
-    'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(name).replace(/'/g, '%27'),
+    'Content-Disposition': `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name).replace(/'/g, '%27')}`,
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'private, no-store, no-transform',
     'Referrer-Policy': 'no-referrer',

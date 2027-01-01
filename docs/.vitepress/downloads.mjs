@@ -6,6 +6,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { build } from 'esbuild'
 import { createGuard, resourceKind } from '../src/cloudflare/download-guard.mjs'
+import { liteRoute } from '../src/cloudflare/lite.mjs'
 
 const LIMIT = 25 * 1024 * 1024
 const PART_SIZE = 24 * 1024 * 1024
@@ -16,7 +17,7 @@ async function catalog(srcDir) {
   const cards = JSON.parse(await readFile(join(srcDir, 'json/tool.json'), 'utf8'))
   const ids = new Set()
   const files = new Map()
-  for (const { id, isVip, url } of cards) {
+  for (const { id, isVip, url, title, version, date, desc } of cards) {
     const name = decodeURIComponent(url.slice(1))
     if (!Number.isSafeInteger(id) || id < 1 || ids.has(id) || typeof isVip !== 'boolean' ||
         files.has(name) || !/^[^.][^/\\:%\x00-\x1f]*\.exe$/i.test(name) ||
@@ -27,7 +28,7 @@ async function catalog(srcDir) {
     const stat = await lstat(source)
     if (!stat.isFile() || !stat.size) throw Error('无效的下载文件：' + name)
     ids.add(id)
-    files.set(name, { id, isVip, size: stat.size, etag: stat.size + '-' + stat.mtimeMs })
+    files.set(name, { id, isVip, title, version, date, desc, size: stat.size, etag: stat.size + '-' + stat.mtimeMs })
   }
   return files
 }
@@ -36,14 +37,15 @@ export const devDownloads = {
   name: 'minetool-downloads',
   async configureServer(server) {
     const root = server.config.root
-    const guard = createGuard(await catalog(root), secret())
+    const systems = JSON.parse(await readFile(join(root, 'json/sys.json'), 'utf8'))
+    const guard = createGuard(await catalog(root), secret(), systems)
     server.middlewares.use(async (req, res, next) => {
       try {
         const url = new URL(req.url, 'http://' + req.headers.host)
         const kind = resourceKind(url.pathname)
         // Vite 的虚拟模块、热更新及源文件由开发服务器自己处理。
         if (kind === 'download' && !/\.exe$/i.test(decodeURIComponent(url.pathname))) return next()
-        if (kind === 'page' && !url.pathname.startsWith('/api/')) return next()
+        if (kind === 'page' && !url.pathname.startsWith('/api/') && !liteRoute(url.pathname, req.headers['user-agent'])) return next()
         const headers = new Headers(req.headers)
         headers.set('CF-Connecting-IP', req.socket.remoteAddress || 'local')
         const init = { method: req.method, headers }

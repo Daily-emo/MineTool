@@ -29,6 +29,22 @@ VitePress 项目位于 `docs/`，源码位于 `docs/src/`。在仓库根目录�
 | `.vitepress/config.mjs` | 页面配置、静态资源复制及构建入口 |
 | `.vitepress/downloads.mjs` | 开发服务器下载处理、清单校验、切片和 Worker 打包 |
 
+## IE 与无脚本简版
+
+Cloudflare Worker 在 `src/cloudflare/lite.mjs` 中生成纯 HTML。IE 和 Edge 的 IE 模式访问原网址时由服务端识别，禁用 JavaScript 或不支持模块的浏览器由页面入口跳转。标准版可从「关于」进入简版。
+
+| 地址 | 功能 |
+| --- | --- |
+| `/lite` | 工具清单、版本、体积及公开工具的下载按钮 |
+| `/lite/sys` | 系统镜像和外部下载链接 |
+| `/lite/usage` | 按北京时间统计的今日汇总，可手动刷新 |
+
+简版无需 Vue、图片或外部样式。客户端仍需能与站点建立 HTTPS 连接，下载时需启用 Cookie。系统镜像的第三方下载页面有各自的兼容性要求。
+
+简版的下载按钮使用原生表单向 `POST /api/download/lite` 提交唯一字段 `grant`。表单凭据绑定本站、当前会话、出口 IP 和公开工具编号，10 分钟内只可使用一次。服务端验证同源 Origin，旧浏览器缺少该头时使用同源 Referer。通过后以 303 跳转到原有临时下载链接。
+
+两个入口共用每个 IP 每分钟 12 次的签发上限。简版拒绝直接传文件名、编号、外部链接或 VIP 参数，受限工具仅展示信息。调整公开范围时请检查 `tool.json` 中的 `isVip`，并重新构建。简版的工具及系统数据随构建更新，开发时更改清单后重启开发服务器。
+
 ## 维护工具卡片
 
 1. 将 EXE 放入 `docs/src/tools/`，将封面放入 `docs/src/img/res/`。

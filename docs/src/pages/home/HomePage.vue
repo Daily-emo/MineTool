@@ -126,6 +126,7 @@
     </div>
     <div class="notification-content">
       <p>本站为工具资源分享站点，所有资源仅供学习交流使用，禁止商业用途。</p>
+      <p><a href="/lite" target="_self" rel="external">打开简版工具箱</a></p>
       <p style="margin-top:6px;color:#888;">© Farewell All Rights Reserved</p>
     </div>
   </div>

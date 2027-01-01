@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createGuard } from '../docs/src/cloudflare/download-guard.mjs'
+import { planDownload } from '../docs/src/cloudflare/download-http.mjs'
+
+const origin = 'https://lite.test.invalid'
+const agent = 'Mozilla/5.0 (Windows NT 6.1; Trident/7.0; rv:11.0) like Gecko'
+const formType = 'application/x-www-form-urlencoded'
+const file = {id:1, isVip:false, size:8, etag:'rev', title:'Editor <sample>', version:'1.0', desc:'A & B'}
+
+function fixture() {
+  let now = 1800000000
+  const guard = createGuard([
+    ['Sample Tool.exe',file],['locked.exe',{...file,id:2,isVip:true,title:'Private tool'}]
+  ],'fixture-secret',[{
+    name:'System A',version:'1.0',architectures:['x64'],links:[
+      {label:'Official',url:'https://example.invalid/a?a=1&b=2'}, {label:'Invalid',url:'javascript:bad()'}
+    ]
+  }])
+  const call = (path, init={}) => guard(new Request(origin+path,init),{},(_,plan)=>
+    new Response(plan.length ? 'abcdefgh'.slice(plan.start,plan.end+1) : null,plan),now)
+  const open = async (path='/lite',headers={}) => {
+    const r = await call(path,{headers})
+    const html = await r.text()
+    const cookie = r.headers.get('set-cookie').split(';')[0]
+    const grant = html.match(/name="grant" value="([^"]+)"/)[1]
+    return {r,html,cookie,grant}
+  }
+  const post = ({cookie,grant}, headers={}, body='grant='+grant, path='/api/download/lite') =>
+    call(path,{method:'POST',headers:{Cookie:cookie,Referer:origin+'/lite','Content-Type':formType,...headers},body})
+  return {call,open,post,advance:n=>{now+=n}}
+}
+
+test('IE routes render independently of scripts and keep tool URLs and private fields out of HTML',async()=>{
+  const {call,open}=fixture()
+  assert.equal(await call('/'),null)
+  for(const ua of [agent,'Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.1)']){
+    const {r,html}=await open('/',{'User-Agent':ua})
+    assert.equal(r.status,200)
+    assert.equal(r.headers.get('X-UA-Compatible'),'IE=edge')
+    assert.match(r.headers.get('Cache-Control'),/no-store/)
+    assert.match(r.headers.get('Content-Security-Policy'),/form-action 'self'/)
+    assert.match(html,/Editor &lt;sample&gt;/)
+    assert.match(html,/Private tool/)
+    assert.doesNotMatch(html,/<script|\.exe|ticket=|\.avif|\.webp|<img/i)
+    assert.equal(html.match(/<form /g).length,1)
+    assert.match(html,/method="post" action="\/api\/download\/lite"/)
+  }
+  for(const path of ['/sys','/sys.html','/lite/sys']){
+    const r=await call(path,{headers:{'User-Agent':agent}})
+    const text=await r.text()
+    assert.match(text,/System A/)
+    assert.match(text,/a=1&amp;b=2/)
+    assert.doesNotMatch(text,/javascript:|<script/i)
+  }
+  assert.equal((await call('/lite',{method:'HEAD'})).body,null)
+  assert.match(await (await call('/lite/usage')).text(),/统计暂不可用/)
+  assert.equal((await call('/api/download/lite')).status,405)
+})
+
+test('IE post with same-origin Referer issues a signed attachment and shares the existing transfer policy',async()=>{
+  const {call,open,post}=fixture()
+  const page=await open('/',{'User-Agent':agent})
+  const r=await post(page,{'User-Agent':agent})
+  assert.equal(r.status,303)
+  const href=r.headers.get('Location')
+  assert.match(href,/^\/Sample%20Tool\.exe\?ticket=/)
+  assert.equal(r.headers.get('X-Download-Limit'),'5')
+  assert.equal(r.headers.get('X-Download-Expires-At'),'1800001800')
+  assert.equal((await call(href)).status,403)
+  const partial=await call(href,{headers:{Cookie:page.cookie,Range:'bytes=3-5'}})
+  assert.equal(partial.status,206)
+  assert.equal(await partial.text(),'def')
+  assert.match(partial.headers.get('Content-Disposition'),/filename="Sample Tool\.exe"; filename\*=UTF-8''Sample%20Tool\.exe/)
+  assert.equal((await post(page)).status,403)
+  assert.equal((await call('/Sample%20Tool.exe')).status,403)
+  const headers=planDownload('GET',new Headers(),'工具.exe',8,'"rev"').headers
+  assert.match(headers['Content-Disposition'],/filename="MineTool\.exe"; filename\*=UTF-8''%/)
+})
+
+test('Forms reject tampering, VIP overrides, other sessions, missing or foreign origins and expired grants',async()=>{
+  const {call,open,post,advance}=fixture()
+  const page=await open()
+  const body='grant='+page.grant
+  for(const fields of [body+'&vip=true',body+'&'+body,body.replace('grant=1.','grant=2.'),'id=1','id=2&vip=true','x'.repeat(1025)]) {
+    assert.equal((await post(page,{},fields)).status,403)
+  }
+  for(const headers of [
+    {Cookie:''},{Cookie:(await open()).cookie},{'CF-Connecting-IP':'192.0.2.9'},
+    {Origin:'https://other.invalid'},{Origin:'null'},{Referer:'https://other.invalid/',Origin:origin},
+    {'Sec-Fetch-Site':'cross-site'},{'Content-Type':'application/json'}
+  ]) assert.equal((await post(page,headers)).status,403)
+  assert.equal((await post(page,{},body,'/api/download/lite?id=2')).status,403)
+  const missing=await call('/api/download/lite',{method:'POST',headers:{Cookie:page.cookie,'Content-Type':formType},body})
+  assert.equal(missing.status,403)
+  advance(600)
+  assert.equal((await post(page)).status,403)
+  assert.equal((await post(await open(),{Origin:origin})).status,303)
+})
+
+test('Public form and JSON API share the same per-IP issuance budget',async()=>{
+  const {call,open,post}=fixture()
+  for(let i=0;i<11;i++){
+    const r=await call('/api/download',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:'{"id":1,"vip":false}'})
+    assert.equal(r.status,200)
+  }
+  assert.equal((await post(await open())).status,303)
+  const limited=await post(await open())
+  assert.equal(limited.status,429)
+  assert.ok(limited.headers.get('Retry-After'))
+})

@@ -1,9 +1,11 @@
 import { planDownload } from './download-http.mjs'
 import { blockedResponse } from './access-denied.mjs'
+import { liteRoute, liteTools, liteSystems, liteUsage, liteError } from './lite.mjs'
 
 // Pages 和本地开发共用。只有下载和统计需要数据库，页面加载不依赖 D1。
 const LINK_SECONDS = 30 * 60
 const LINK_USES = 5
+const FORM_SECONDS = 10 * 60
 // 每轮允许 32 路分段和一轮重试。此上限仅保护请求量，不用连接数推断下载次数。
 const SEGMENTS = 32
 const MAX_TRANSFERS = LINK_USES * SEGMENTS * 2
@@ -85,8 +87,21 @@ function sameSite(request, url) {
   catch { return false }
 }
 
-async function getParams(req) {
-  if (!/^application\/json(?:;|$)/i.test(req.headers.get('Content-Type') || '') ||
+// 旧版 IE 提交表单时可能没有 Origin。只允许同源 Referer 补足，不接受矛盾的来源信息。
+function formOrigin(req, url) {
+  const origin = req.headers.get('Origin')
+  const ref = req.headers.get('Referer')
+  if (req.headers.has('Sec-Fetch-Site') && req.headers.get('Sec-Fetch-Site') !== 'same-origin') return false
+  if (origin !== null && origin !== url.origin) return false
+  try {
+    if (ref !== null && new URL(ref).origin !== url.origin) return false
+  } catch { return false }
+  return !!(origin || ref)
+}
+
+async function getParams(req, form = false) {
+  const type = form ? /^application\/x-www-form-urlencoded(?:;|$)/i : /^application\/json(?:;|$)/i
+  if (!type.test(req.headers.get('Content-Type') || '') ||
       !req.body || Number(req.headers.get('Content-Length')) > 1024) return
   const reader = req.body.getReader()
   const bytes = new Uint8Array(1024)
@@ -102,7 +117,11 @@ async function getParams(req) {
       bytes.set(value, count)
       count += value.length
     }
-    return JSON.parse(new TextDecoder().decode(bytes.subarray(0, count)))
+    const body = new TextDecoder().decode(bytes.subarray(0, count))
+    if (!form) return JSON.parse(body)
+    // 唯一字段是签过名的公开工具申请，不接受 vip、目标地址、重复参数或裸 ID。
+    const m = /^grant=([1-9]\d{0,14})\.(\d{10})\.([a-f0-9]{32})\.([a-f0-9]{64})$/.exec(body)
+    if (m) return { id: Number(m[1]), expires: Number(m[2]), nonce: m[3], signature: m[4] }
   } catch { return }
 }
 
@@ -392,7 +411,7 @@ function usageRecorder() {
   }
 }
 
-export function createGuard(entries, secret) {
+export function createGuard(entries, secret, systems = []) {
   const files = new Map([...entries].map(([name, f]) => [name, { ...f, name }]))
   const byId = new Map([...files.values()].map(f => [f.id, f]))
   const local = new Map()
@@ -403,44 +422,50 @@ export function createGuard(entries, secret) {
     const nowFixed = clock()
     const url = new URL(req.url)
     const route = url.pathname.replace(/\/$/, '')
+    const lite = liteRoute(url.pathname, req.headers.get('User-Agent'))
     const db = env.DOWNLOAD_DB
     const day = localDay(nowFixed)
-    if (route === '/api/usage' || route === '/api/usage/detail') {
+    if (lite === 'usage' || route === '/api/usage' || route === '/api/usage/detail') {
       const head = req.method === 'HEAD'
+      const noStats = () => lite ? liteUsage(null, head) : json(503, { error: 'COUNTER_UNAVAILABLE' }, {}, head, true)
       if (req.method !== 'GET' && !head) return json(405, { error: 'METHOD_NOT_ALLOWED' }, { Allow: 'GET, HEAD' }, false, true)
       const requestedDays = route === '/api/usage/detail' ? url.searchParams.getAll('days') : []
       if (requestedDays.length > 1 || (requestedDays.length && !allowedUsageDays.has(requestedDays[0]))) {
         return json(400, { error: 'INVALID_DAYS' }, {}, head, true)
       }
       try {
-        if (!db || usage.unavailable(db)) return json(503, { error: 'COUNTER_UNAVAILABLE' }, {}, head, true)
+        if (!db || usage.unavailable(db)) return noStats()
         if (route === '/api/usage/detail') {
           const days = requestedDays.length ? Number(requestedDays[0]) : 1
           const dates = Array.from({ length: days }, (_, index) => localDay(nowFixed - (days - 1 - index) * 86400))
           return json(200, await usageDetail(db, dates, Boolean(requestedDays.length)), { 'X-Usage-Consistency': 'best-effort-persisted' }, head, true)
         }
         const row = await sql(db, 'SELECT requests, blocked, downloads FROM mt_usage WHERE day=?', day)
-        return json(200, { date: day, requests: row?.requests ?? 0, blocked: row?.blocked ?? 0, downloads: row?.downloads ?? 0 },
+        const totals = { date: day, requests: row?.requests ?? 0, blocked: row?.blocked ?? 0, downloads: row?.downloads ?? 0 }
+        if (lite) return liteUsage(totals, head)
+        return json(200, totals,
           { 'X-Usage-Consistency': 'best-effort-persisted' }, head, true)
       } catch {
-        return json(503, { error: 'COUNTER_UNAVAILABLE' }, {}, head, true)
+        return noStats()
       }
     }
 
     const metrics = { type: requestType(url.pathname), blocked: 0, reason: null, start: null }
     try {
-      return await handle(req, url, db, serve, nowFixed, route, metrics, clock)
+      return await handle(req, url, db, serve, nowFixed, route, metrics, clock, lite)
     } finally {
       if (db && route !== '/usage' && route !== '/usage.html') await usage.record(db, day, metrics, ctx)
     }
   }
 
-  async function handle(req, url, db, serve, now, route, metrics, clock) {
+  async function handle(req, url, db, serve, now, route, metrics, clock, lite) {
     const path = url.pathname
     const read = req.method === 'GET' || req.method === 'HEAD'
     const head = req.method === 'HEAD'
+    const form = path === '/api/download/lite'
     const methodError = allow => json(405, { error: 'METHOD_NOT_ALLOWED' }, { Allow: allow }, head)
-    const unavailable = () => json(503, { ok: false, error: 'DOWNLOAD_TEMPORARILY_UNAVAILABLE' }, { 'Retry-After': '5' }, head)
+    const unavailable = () => form ? liteError(503, '下载暂不可用，请稍后重试。', { 'Retry-After': '5' })
+      : json(503, { ok: false, error: 'DOWNLOAD_TEMPORARILY_UNAVAILABLE' }, { 'Retry-After': '5' }, head)
     function block(reason, status = 403, headers = {}) {
       metrics.blocked = 1
       metrics.reason = reason
@@ -449,6 +474,8 @@ export function createGuard(entries, secret) {
     function denied(reason, status, data, headers = {}) {
       metrics.blocked = 1
       metrics.reason = reason
+      if (form) return liteError(status, status === 429 ? '下载请求过于频繁，请稍后再试。'
+        : '下载申请无效或已过期，请启用 Cookie 并重新打开工具列表。', headers)
       return json(status, data, headers, head)
     }
 
@@ -461,13 +488,31 @@ export function createGuard(entries, secret) {
       if (!read || (identified && !sameSite(req, url)) || req.headers.get('Sec-Fetch-Mode') === 'navigate') return block('asset')
       return null
     }
-    if (kind !== 'download' && route !== '/api/download') return null
+    if (lite && !read) return methodError('GET, HEAD')
+    if (lite === 'sys') return liteSystems(systems, head)
+    if (!lite && !form && kind !== 'download' && route !== '/api/download') return null
 
     const secure = url.protocol === 'https:'
     const cookieName = secure ? '__Host-mt' : 'mt_dev'
     const cookie = req.headers.get('Cookie')?.split(';').map(s => s.trim()).find(s => s.startsWith(cookieName + '='))?.slice(cookieName.length + 1)
     const ip = req.headers.get('CF-Connecting-IP') || 'local'
+    const sessionCookie = session => cookieName + '=' + session + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=3600' + (secure ? '; Secure' : '')
     key ??= crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
+    const sign = async bytes => hex(new Uint8Array(await crypto.subtle.sign('HMAC', await key, bytes)))
+    const formData = (session, id, expires, nonce) => encoder.encode(JSON.stringify(
+      ['lite', url.origin, session, ip, id, expires, nonce]))
+    if (lite === 'home') {
+      const session = valid(cookie) ? cookie : random()
+      const expires = now + FORM_SECONDS
+      const grants = new Map()
+      for (const file of files.values()) {
+        if (file.isVip || head) continue
+        const nonce = random().slice(0, 32)
+        const mac = await sign(formData(session, file.id, expires, nonce))
+        grants.set(file.id, [file.id, expires, nonce, mac].join('.'))
+      }
+      return liteTools([...files.values()], grants, { head, headers: { 'Set-Cookie': sessionCookie(session) } })
+    }
     const payload = (file, session, ticket) => encoder.encode(JSON.stringify(
       [url.origin, file.name, file.etag, session, ip, ticket]))
 
@@ -504,15 +549,23 @@ export function createGuard(entries, secret) {
     }
 
     if (req.method !== 'POST') return methodError('POST')
-    if (req.headers.get('Origin') !== url.origin || (req.headers.has('Sec-Fetch-Site') && !sameSite(req, url))) {
+    const trusted = form ? formOrigin(req, url) :
+      req.headers.get('Origin') === url.origin && (!req.headers.has('Sec-Fetch-Site') || sameSite(req, url))
+    if (!trusted) {
       return denied('origin', 403, { error: 'ORIGIN_DENIED' })
     }
-    const params = await getParams(req)
-    if (!params || !Number.isSafeInteger(params.id) || typeof params.vip !== 'boolean') return json(400, { error: 'INVALID_TOOL' })
+    const params = await getParams(req, form)
+    if (form) {
+      if (url.search || !valid(cookie) || !params || params.expires <= now ||
+          !await crypto.subtle.verify('HMAC', await key, Uint8Array.from(params.signature.match(/../g), h => parseInt(h, 16)),
+            formData(cookie, params.id, params.expires, params.nonce))) return denied('ticket', 403)
+    } else if (!params || !Number.isSafeInteger(params.id) || typeof params.vip !== 'boolean') {
+      return json(400, { error: 'INVALID_TOOL' })
+    }
     const file = byId.get(params.id)
-    if (!file) return json(400, { error: 'INVALID_TOOL' })
+    if (!file) return form ? denied('download', 403) : json(400, { error: 'INVALID_TOOL' })
     // 按站主要求保留本地 VIP 标记。这只是界面权限，不能证明真实身份。
-    if (file.isVip && params.vip !== true) return denied('vip', 403, { error: 'VIP_REQUIRED' })
+    if (file.isVip && (form || params.vip !== true)) return denied('vip', 403, { error: 'VIP_REQUIRED' })
     const bucket = Math.floor(now / 60)
     const client = 'r:' + await digest(JSON.stringify([secret, ip, bucket]))
     const allowed = await consume(db, local, client, now, (bucket + 1) * 60, 12)
@@ -520,14 +573,20 @@ export function createGuard(entries, secret) {
     if (!allowed) {
       return denied('rate', 429, { error: 'RATE_LIMITED' }, { 'Retry-After': String(60 - now % 60) })
     }
+    if (form) {
+      const first = await consume(db, local, 'lite:' + params.nonce, now, params.expires, 1)
+      if (first === null) return unavailable()
+      if (!first) return denied('replay', 403)
+    }
     const session = valid(cookie) ? cookie : random()
     const expiresAt = now + LINK_SECONDS
     const ticket = expiresAt + '.' + random().slice(0, 32)
-    const signature = hex(new Uint8Array(await crypto.subtle.sign('HMAC', await key, payload(file, session, ticket))))
+    const signature = await sign(payload(file, session, ticket))
     const link = '/' + encodeURIComponent(file.name) + '?ticket=' + ticket + '.' + signature
-    return json(200, { ok: true, url: link, expiresAt, maxUses: LINK_USES }, {
-      ...linkHeaders(expiresAt),
-      'Set-Cookie': cookieName + '=' + session + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=3600' + (secure ? '; Secure' : '')
-    })
+    const headers = { ...linkHeaders(expiresAt), 'Set-Cookie': sessionCookie(session) }
+    if (form) return new Response(null, { status: 303, headers: {
+      ...headers, Location: link, 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer'
+    } })
+    return json(200, { ok: true, url: link, expiresAt, maxUses: LINK_USES }, headers)
   }
 }

@@ -113,6 +113,27 @@ async function lab(t) {
   return {env,a,b,req,drain,stat,issue,download,failStorage,holdOpen}
 }
 const beginning = new Date('2026-12-26T15:59:00Z')
+test('Lite forms are single-use across isolates and the legacy dashboard does not count its own views',async t=>{
+  const {a,b,req,stat}=await lab(t)
+  t.mock.timers.enable({apis:['Date'],now:beginning})
+  const home=await req(a,'/lite')
+  const cookie=home.headers.get('Set-Cookie').split(';')[0]
+  const grant=(await home.text()).match(/name="grant" value="([^"]+)"/)[1]
+  const post=w=>req(w,'/api/download/lite',{method:'POST',
+    headers:{Cookie:cookie,'Content-Type':'application/x-www-form-urlencoded',Referer:origin+'/lite'},body:'grant='+grant})
+  const replies=await Promise.all([post(a),post(b)])
+  assert.deepEqual(replies.map(r=>r.status).sort(),[303,403])
+  const link=replies.find(r=>r.status===303).headers.get('Location')
+  const response=await req(b,link,{headers:{Cookie:cookie}})
+  assert.equal(await response.text(),marker)
+  const expected={date:'2026-12-26',requests:4,blocked:1,downloads:1}
+  await stat(expected)
+  const usage=await req(b,'/usage',{headers:{'User-Agent':'Mozilla/5.0 (Trident/7.0; rv:11.0)'}})
+  assert.match(await usage.text(),/2026-12-26/)
+  assert.match(await (await req(a,'/lite/usage')).text(),/下载次数/)
+  await stat(expected)
+})
+
 async function within(promise,ms=3000) {
   let timer
   try {

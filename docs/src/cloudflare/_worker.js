@@ -1,10 +1,11 @@
 import { createGuard } from "./download-guard.mjs";
+import systems from "../json/sys.json";
 
 const SERVICE_NAME = "MineTool Pages API";
 const API_VERSION = "1.1.0";
 
 // 构建时写入文件名、长度、校验值和有序分片列表。请求时无需再获取清单。
-const guard = createGuard(__DOWNLOADS__, __TICKET_KEY__);
+const guard = createGuard(__DOWNLOADS__, __TICKET_KEY__, systems);
 
 // 某些静态资源服务会忽略 Range 并返回 200。只转发需要的字节，避免整片读入内存。
 async function sliceBody(body, output, start, end, meter) {

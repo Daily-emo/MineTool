@@ -33,7 +33,13 @@ export default defineConfig({
   ],
   // VitePress's first-paint theme script reads localStorage before Vue mounts.
   // Preserve its normal saved/system preference, even when storage is blocked.
-  transformHead({ head }) {
+  transformHead({ head, page }) {
+    // 无脚本和不支持模块的浏览器也能进入纯 HTML 页面，避免卡片只有文字却无法操作。
+    const lite = { 'index.md': '/lite', 'sys.md': '/lite/sys', 'usage.md': '/lite/usage' }[page]
+    if (lite) {
+      head.unshift(['noscript', {}, `<meta http-equiv="refresh" content="0;url=${lite}">`],
+        ['script', { nomodule: '' }, `if (!('noModule' in document.createElement('script'))) location.replace('${lite}')`])
+    }
     const i = head.findIndex(([tag, attrs]) => tag === 'script' && attrs.id === 'check-dark-mode')
     if (i >= 0) {
       const [tag, attrs, check] = head[i]
