@@ -89,8 +89,13 @@ test('25 MiB 边界、跨片下载、忽略 Range 的存储服务与缺片处理
   const hash = createHash('sha256')
   for await (const bytes of (await get()).body) hash.update(bytes)
   assert.equal(hash.digest('hex'), createHash('sha256').update(data).digest('hex'))
+  for (const left of ['1', '0']) {
+    const resume = await get({ headers: { Range: 'bytes=0-0' } })
+    assert.equal(resume.headers.get('X-Download-Remaining'), left)
+    assert.equal(await resume.text(), '1')
+  }
   env.ASSETS.fetch = async () => new Response(null, { status: 404 })
-  assert.equal((await get()).status,403) // same full transfer cannot be replayed
+  assert.equal((await get()).status,403)
   ;[path, cookie] = await session()
   assert.equal((await get()).status,502)
 })
@@ -134,23 +139,34 @@ test('shared counters, expiry, session binding, quotas, and unavailable D1', asy
   const ticket = await issue(a)
   assert.equal(ticket.status,200)
   const cookie = ticket.headers.get('set-cookie').split(';')[0]
-  const {url, expiresAt} = await ticket.json()
+  const {url, expiresAt, maxUses} = await ticket.json()
+  assert.equal(maxUses,5)
+  assert.equal(ticket.headers.get('X-Download-Expires-At'),String(expiresAt))
+  assert.equal(ticket.headers.get('X-Download-Limit'),'5')
+  assert.equal(ticket.headers.get('X-Download-Remaining'),'5')
   const hdr = {cookie, 'CF-Connecting-IP':ip}
   assert.equal(expiresAt, epoch + 1800)
   assert.equal((await call(b,url,{headers:{...hdr,'CF-Connecting-IP':'192.0.2.9'}})).status,403)
-  assert.equal((await call(b,url,{headers:hdr},expiresAt)).status,403)
+  const expired = await call(b,url,{headers:hdr},expiresAt)
+  assert.equal(expired.status,403)
+  assert.equal(expired.headers.get('X-Download-Remaining'),'0')
+  assert.equal(expired.headers.get('X-Download-Expires-At'),String(expiresAt))
   const get = await call(b,url,{headers:hdr})
   assert.equal(await get.text(),'12345678')
-  assert.equal((await call(a,url,{headers:hdr})).status,403)
-  // A rejected full replay does not consume the bytes reserved for a valid range.
+  assert.equal(get.headers.get('X-Download-Remaining'),'4')
+  const handoff = await call(a,url,{headers:hdr})
+  assert.equal(handoff.status,200)
+  assert.equal(handoff.headers.get('X-Download-Remaining'),'3')
   const resumed = await call(a,url,{headers:{...hdr,Range:'bytes=4-'}},expiresAt - 1)
   assert.equal(resumed.status,206)
+  assert.equal(resumed.headers.get('X-Download-Expires-At'),String(expiresAt))
+  assert.equal(resumed.headers.get('X-Download-Remaining'),'2')
   assert.equal(await resumed.text(),'5678')
   for(let i=1;i<12;i++) assert.equal((await issue(i%2 ? b:a)).status,200)
   assert.equal((await issue(a)).status,429)
   assert.equal((await issue(b,epoch+60)).status,200)
   const usage = await call(b,'/api/usage')
-  const expectedUsage = {date:'2027-01-15',requests:19,blocked:4,downloads:1}
+  const expectedUsage = {date:'2027-01-15',requests:19,blocked:3,downloads:1}
   assert.equal(await usage.text(), JSON.stringify(expectedUsage, null, 2) + '\n')
   assert.equal(usage.headers.get('Content-Type'), 'application/json; charset=utf-8')
   assert.match(usage.headers.get('Cache-Control'), /no-store/)
@@ -164,9 +180,9 @@ test('shared counters, expiry, session binding, quotas, and unavailable D1', asy
     assert.equal(r.status,404)
   }
   assert.equal(work.length,1)
-  assert.equal((await (await call(b,'/api/usage')).json()).blocked,4)
+  assert.equal((await (await call(b,'/api/usage')).json()).blocked,3)
   await Promise.all(work)
-  assert.equal((await (await call(b,'/api/usage')).json()).blocked,24)
+  assert.equal((await (await call(b,'/api/usage')).json()).blocked,23)
   const unavailable = {prepare(){ throw Error('backend unavailable') }}
   assert.equal((await issue(a,epoch+120,unavailable)).status,503)
   assert.equal((await call(a,'/api/usage',{},epoch,unavailable)).status,503)

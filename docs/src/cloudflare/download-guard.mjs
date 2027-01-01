@@ -3,6 +3,16 @@ import { blockedResponse } from './access-denied.mjs'
 
 // Pages 和本地开发共用。只有下载和统计需要数据库，页面加载不依赖 D1。
 const LINK_SECONDS = 30 * 60
+const LINK_USES = 5
+
+function linkHeaders(expires, used = 0) {
+  return {
+    'X-Download-Expires-At': String(expires),
+    'X-Download-Limit': String(LINK_USES),
+    'X-Download-Remaining': String(LINK_USES - used)
+  }
+}
+
 const encoder = new TextEncoder()
 const requestTypes = ['page', 'asset', 'download', 'api', 'private']
 const blockReasons = ['private', 'asset', 'download', 'ticket', 'range', 'replay', 'origin', 'vip', 'rate']
@@ -108,30 +118,27 @@ export function resourceKind(path) {
 }
 
 // 用数据库原子限次。无绑定的预览环境使用实例限流；已绑定的共享限额不可用时暂停下载，不影响网页。
-function localLimits() {
-  const cache = new Map()
-  return (key, now, expires, limit, bytes, maxBytes, full) => {
-    let item = cache.get(key)
-    if (!item || item.expires <= now) {
-      if (cache.size >= 4096) cache.delete(cache.keys().next().value)
-      item = { expires, uses: 0, bytes: 0, full: 0 }
-      cache.set(key, item)
+async function consume(db, local, key, now, expires, limit, probe = false) {
+  if (!db) {
+    const item = local.get(key)
+    const used = item && item.expires > now ? item.uses : 0
+    if (used >= limit) return false
+    if (probe) return used
+    if (!item && local.size >= 4096) {
+      for (const [id, row] of local) if (row.expires <= now) local.delete(id)
+      if (local.size >= 4096) return null
     }
-    if (item.uses >= limit || item.bytes + bytes > maxBytes || item.full + full > 1) return false
-    item.uses++
-    item.bytes += bytes
-    item.full += full
-    return true
+    local.set(key, { expires, uses: used + 1 })
+    return used + 1
   }
-}
-
-async function consume(db, local, key, now, expires, limit, bytes = 0, maxBytes = 0, full = 0) {
-  if (!db) return local(key, now, expires, limit, bytes, maxBytes, full)
   try {
-    const row = await sql(db, `INSERT INTO mt_access(key,expires,uses,bytes,full) VALUES(?,?,1,?,?)
-      ON CONFLICT(key) DO UPDATE SET uses=uses+1, bytes=bytes+excluded.bytes, full=full+excluded.full
-      WHERE uses<? AND bytes+excluded.bytes<=? AND full+excluded.full<=1 RETURNING uses`,
-    key, expires, bytes, full, limit, maxBytes)
+    if (probe) {
+      const used = (await sql(db, 'SELECT uses FROM mt_access WHERE key=?', key))?.uses ?? 0
+      return used < limit ? used : false
+    }
+    const row = await sql(db, `INSERT INTO mt_access(key,expires,uses) VALUES(?,?,1)
+      ON CONFLICT(key) DO UPDATE SET uses=uses+1 WHERE uses<? RETURNING uses`,
+    key, expires, limit)
     if (!row) return false
     if (key.startsWith('r:') && row.uses === 1) {
       // Maintenance is best effort; it must not undo an already recorded reservation.
@@ -141,13 +148,25 @@ async function consume(db, local, key, now, expires, limit, bytes = 0, maxBytes 
       ]) }
       catch { console.warn('MineTool: quota cleanup unavailable') }
     }
-    return true
+    return row.uses
   } catch {
     // A configured shared quota that cannot be checked must not silently become
     // one independent quota per Cloudflare isolate. Ordinary pages do not use D1.
     console.warn('MineTool: shared quota unavailable')
     return null
   }
+}
+
+// 先原子预留次数，首片读取失败时退回，避免并行请求同时拿到最后一次额度。
+async function refund(db, local, key) {
+  if (!db) {
+    const item = local.get(key)
+    if (item?.uses) item.uses--
+    return
+  }
+  try {
+    await sql(db, 'UPDATE mt_access SET uses=uses-1 WHERE key=? AND uses>0 RETURNING uses', key)
+  } catch { console.warn('MineTool: download quota refund unavailable') }
 }
 
 // Classification follows the actual private guard first, then API dispatch,
@@ -303,7 +322,7 @@ function usageRecorder() {
 export function createGuard(entries, secret) {
   const files = new Map([...entries].map(([name, f]) => [name, { ...f, name }]))
   const byId = new Map([...files.values()].map(f => [f.id, f]))
-  const local = localLimits()
+  const local = new Map()
   const usage = usageRecorder()
   let key
   return async function guard(req, env, serve, now = () => Math.floor(Date.now() / 1000), ctx) {
@@ -385,20 +404,27 @@ export function createGuard(entries, secret) {
       if (!file || !read || !match || !valid(cookie) || path !== '/' + encodeURIComponent(file.name)) return block('download')
       const expires = Number(match[1].slice(0, 10))
       const signature = Uint8Array.from(match[2].match(/../g), h => parseInt(h, 16))
-      if (expires <= now || !await crypto.subtle.verify('HMAC', await key, signature, payload(file, cookie, match[1]))) return block('ticket')
+      if (!await crypto.subtle.verify('HMAC', await key, signature, payload(file, cookie, match[1]))) return block('ticket')
+      if (expires <= now) return block('ticket', 403, linkHeaders(expires, LINK_USES))
       const plan = planDownload(req.method, req.headers, file.name, file.size, '"' + file.etag + '"')
       if (plan.status === 416) return block('range', 416, plan.headers)
-      const full = Number(plan.status === 200 && req.method === 'GET')
-      const allowed = await consume(db, local, 't:' + match[1], now, expires, 24, plan.length || 0, file.size * 2, full)
-      if (allowed === null) return unavailable()
-      if (!allowed) return block('replay')
-      const response = await serve(file, plan)
-      // A reservation isn't a download: count only first successful body
-      // response (including a starting Range), not HEAD/304/502 or signing.
-      if (req.method === 'GET' && plan.length > 0 && response.body && (response.status === 200 || response.status === 206)) {
-        metrics.start = { ticket: match[1], expires, day: localDay(clock()) }
+      const quota = 't:' + match[1]
+      const probe = head || plan.status === 304
+      const used = await consume(db, local, quota, now, expires, LINK_USES, probe)
+      if (used === null) return unavailable()
+      if (used === false) return block('replay', 403, linkHeaders(expires, LINK_USES))
+      Object.assign(plan.headers, linkHeaders(expires, used))
+      let started = false
+      try {
+        const response = await serve(file, plan)
+        if (!probe && response.body && (response.status === 200 || response.status === 206)) {
+          started = true
+          metrics.start = { ticket: match[1], expires, day: localDay(clock()) }
+        }
+        return response
+      } finally {
+        if (!probe && !started) await refund(db, local, quota)
       }
-      return response
     }
 
     if (req.method !== 'POST') return methodError('POST')
@@ -423,7 +449,8 @@ export function createGuard(entries, secret) {
     const ticket = expiresAt + '.' + random().slice(0, 32)
     const signature = hex(new Uint8Array(await crypto.subtle.sign('HMAC', await key, payload(file, session, ticket))))
     const link = '/' + encodeURIComponent(file.name) + '?ticket=' + ticket + '.' + signature
-    return json(200, { ok: true, url: link, expiresAt }, {
+    return json(200, { ok: true, url: link, expiresAt, maxUses: LINK_USES }, {
+      ...linkHeaders(expiresAt),
       'Set-Cookie': cookieName + '=' + session + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=3600' + (secure ? '; Secure' : '')
     })
   }

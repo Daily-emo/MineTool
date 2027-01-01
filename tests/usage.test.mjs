@@ -148,13 +148,38 @@ test('Only a ticket whose stream opened successfully counts once: HEAD, 304, fai
   failStorage(false)
   const part=await download(a,ticket,{headers:{Range:'bytes=0-1'}})
   assert.equal(part.status,206);assert.equal(await part.text(),'12')
+  assert.equal(part.headers.get('X-Download-Remaining'),'4')
   await stat({date,requests:5,blocked:0,downloads:1},b)
   const tail=await download(b,ticket,{headers:{Range:'bytes=6-7'}})
   assert.equal(tail.status,206); assert.equal(await tail.text(),'78')
   const full=await download(b,ticket)
   assert.equal(full.status,200); assert.equal(await full.text(),marker)
+  for(const left of ['1','0']) {
+    const retry=await download(a,ticket)
+    assert.equal(await retry.text(),marker)
+    assert.equal(retry.headers.get('X-Download-Remaining'),left)
+  }
   assert.equal((await download(a,ticket)).status,403)
-  await stat({date,requests:8,blocked:1,downloads:1},a)
+  await stat({date,requests:10,blocked:1,downloads:1},a)
+})
+
+test('Five concurrent transfers per link across Workers, then all requests expire even before 30 minutes', async t=>{
+  const {a,b,issue,download,stat}=await lab(t)
+  t.mock.timers.enable({apis:['Date'],now:beginning})
+  const ticket=await issue(a,2,true)
+  const probe=await download(b,ticket,{method:'HEAD'})
+  assert.equal(probe.headers.get('X-Download-Remaining'),'5')
+  const results=await Promise.all(Array.from({length:8},(_,i)=>download(i%2?a:b,ticket)))
+  const ok=results.filter(r=>r.status===200)
+  assert.equal(ok.length,5)
+  assert.deepEqual(ok.map(r=>r.headers.get('X-Download-Remaining')).sort(),['0','1','2','3','4'])
+  assert.ok((await Promise.all(ok.map(r=>r.text()))).every(text=>text===marker))
+  assert.equal(results.filter(r=>r.status===403).length,3)
+  assert.equal((await download(a,ticket,{headers:{Range:'bytes=1-'}})).status,403)
+  assert.equal((await download(b,ticket,{method:'HEAD'})).status,403)
+  const fresh=await issue(b,2,true)
+  assert.equal(await (await download(a,fresh)).text(),marker)
+  await stat({date:'2026-12-26',requests:14,blocked:5,downloads:2})
 })
 
 test('Concurrent requests on separate isolates aggregate in one daily DB; one ticket contributes at most one download', async t=>{
@@ -370,18 +395,19 @@ test('Usage details classify mutually exclusive requests and every policy reason
   assert.equal((await download(b,ticket,{headers:{'CF-Connecting-IP':'198.51.100.17'}})).status,403)
   const full=await download(a,ticket)
   assert.equal(full.status,200);assert.equal(await full.text(),marker)
+  for(let i=0;i<4;i++) assert.equal(await (await download(b,ticket)).text(),marker)
   assert.equal((await download(b,ticket)).status,403)
   for(let i=0;i<11;i++) await issue(i%2?a:b)
   assert.equal((await post({id:1,vip:false})).status,429)
   await detail(l,breakdown(date,{
-    requests:33,blocked:11,downloads:1,
+    requests:37,blocked:11,downloads:1,
     types:{
       page:{requests:2,blocked:0},asset:{requests:4,blocked:1},
-      download:{requests:6,blocked:4},api:{requests:18,blocked:3},private:{requests:3,blocked:3}
+      download:{requests:10,blocked:4},api:{requests:18,blocked:3},private:{requests:3,blocked:3}
     },
     reasons:{private:3,asset:1,download:1,ticket:1,range:1,replay:1,origin:1,vip:1,rate:1}
   }))
-  await stat({date,requests:33,blocked:11,downloads:1})
+  await stat({date,requests:37,blocked:11,downloads:1})
 })
 
 test('Legacy day and concurrent old-deployment increments remain accurate unclassified history',async t=>{
