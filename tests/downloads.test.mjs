@@ -136,14 +136,14 @@ test('shared counters, expiry, session binding, quotas, and unavailable D1', asy
   const cookie = ticket.headers.get('set-cookie').split(';')[0]
   const {url, expiresAt} = await ticket.json()
   const hdr = {cookie, 'CF-Connecting-IP':ip}
-  assert.equal(expiresAt, epoch + 120)
+  assert.equal(expiresAt, epoch + 1800)
   assert.equal((await call(b,url,{headers:{...hdr,'CF-Connecting-IP':'192.0.2.9'}})).status,403)
   assert.equal((await call(b,url,{headers:hdr},expiresAt)).status,403)
   const get = await call(b,url,{headers:hdr})
   assert.equal(await get.text(),'12345678')
   assert.equal((await call(a,url,{headers:hdr})).status,403)
   // A rejected full replay does not consume the bytes reserved for a valid range.
-  const resumed = await call(a,url,{headers:{...hdr,Range:'bytes=4-'}})
+  const resumed = await call(a,url,{headers:{...hdr,Range:'bytes=4-'}},expiresAt - 1)
   assert.equal(resumed.status,206)
   assert.equal(await resumed.text(),'5678')
   for(let i=1;i<12;i++) assert.equal((await issue(i%2 ? b:a)).status,200)

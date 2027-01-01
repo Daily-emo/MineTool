@@ -2,7 +2,7 @@ import { planDownload } from './download-http.mjs'
 import { blockedResponse } from './access-denied.mjs'
 
 // Pages 和本地开发共用。只有下载和统计需要数据库，页面加载不依赖 D1。
-const LINK_SECONDS = 120
+const LINK_SECONDS = 30 * 60
 const encoder = new TextEncoder()
 const requestTypes = ['page', 'asset', 'download', 'api', 'private']
 const blockReasons = ['private', 'asset', 'download', 'ticket', 'range', 'replay', 'origin', 'vip', 'rate']
