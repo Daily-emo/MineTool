@@ -119,9 +119,9 @@ async function getParams(req, form = false) {
     }
     const body = new TextDecoder().decode(bytes.subarray(0, count))
     if (!form) return JSON.parse(body)
-    // 唯一字段是签过名的公开工具申请，不接受 vip、目标地址、重复参数或裸 ID。
-    const m = /^grant=([1-9]\d{0,14})\.(\d{10})\.([a-f0-9]{32})\.([a-f0-9]{64})$/.exec(body)
-    if (m) return { id: Number(m[1]), expires: Number(m[2]), nonce: m[3], signature: m[4] }
+    // 一次性表单只接受一份凭据。用途也参与签名，改字段名不能把公开凭据变成 VIP 凭据。
+    const m = /^(grant|vipGrant)=([1-9]\d{0,14})\.(\d{10})\.([a-f0-9]{32})\.([a-f0-9]{64})$/.exec(body)
+    if (m) return { vip: m[1] === 'vipGrant', id: Number(m[2]), expires: Number(m[3]), nonce: m[4], signature: m[5] }
   } catch { return }
 }
 
@@ -499,19 +499,19 @@ export function createGuard(entries, secret, systems = []) {
     const sessionCookie = session => cookieName + '=' + session + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=3600' + (secure ? '; Secure' : '')
     key ??= crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
     const sign = async bytes => hex(new Uint8Array(await crypto.subtle.sign('HMAC', await key, bytes)))
-    const formData = (session, id, expires, nonce) => encoder.encode(JSON.stringify(
-      ['lite', url.origin, session, ip, id, expires, nonce]))
+    const formData = (session, id, expires, nonce, vip) => encoder.encode(JSON.stringify(
+      [vip ? 'lite-vip' : 'lite', url.origin, session, ip, id, expires, nonce]))
     if (lite === 'home') {
       const session = valid(cookie) ? cookie : random()
       const expires = now + FORM_SECONDS
       const grants = new Map()
       for (const file of files.values()) {
-        if (file.isVip || head) continue
+        if (head) break
         const nonce = random().slice(0, 32)
-        const mac = await sign(formData(session, file.id, expires, nonce))
+        const mac = await sign(formData(session, file.id, expires, nonce, file.isVip))
         grants.set(file.id, [file.id, expires, nonce, mac].join('.'))
       }
-      return liteTools([...files.values()], grants, { head, headers: { 'Set-Cookie': sessionCookie(session) } })
+      return liteTools([...files.values()], grants, { head, nonce: random().slice(0, 32), headers: { 'Set-Cookie': sessionCookie(session) } })
     }
     const payload = (file, session, ticket) => encoder.encode(JSON.stringify(
       [url.origin, file.name, file.etag, session, ip, ticket]))
@@ -558,14 +558,14 @@ export function createGuard(entries, secret, systems = []) {
     if (form) {
       if (url.search || !valid(cookie) || !params || params.expires <= now ||
           !await crypto.subtle.verify('HMAC', await key, Uint8Array.from(params.signature.match(/../g), h => parseInt(h, 16)),
-            formData(cookie, params.id, params.expires, params.nonce))) return denied('ticket', 403)
+            formData(cookie, params.id, params.expires, params.nonce, params.vip))) return denied('ticket', 403)
     } else if (!params || !Number.isSafeInteger(params.id) || typeof params.vip !== 'boolean') {
       return json(400, { error: 'INVALID_TOOL' })
     }
     const file = byId.get(params.id)
     if (!file) return form ? denied('download', 403) : json(400, { error: 'INVALID_TOOL' })
     // 按站主要求保留本地 VIP 标记。这只是界面权限，不能证明真实身份。
-    if (file.isVip && (form || params.vip !== true)) return denied('vip', 403, { error: 'VIP_REQUIRED' })
+    if (file.isVip && params.vip !== true) return denied('vip', 403, { error: 'VIP_REQUIRED' })
     const bucket = Math.floor(now / 60)
     const client = 'r:' + await digest(JSON.stringify([secret, ip, bucket]))
     const allowed = await consume(db, local, client, now, (bucket + 1) * 60, 12)

@@ -118,15 +118,19 @@ test('Lite forms are single-use across isolates and the legacy dashboard does no
   t.mock.timers.enable({apis:['Date'],now:beginning})
   const home=await req(a,'/lite')
   const cookie=home.headers.get('Set-Cookie').split(';')[0]
-  const grant=(await home.text()).match(/name="grant" value="([^"]+)"/)[1]
-  const post=w=>req(w,'/api/download/lite',{method:'POST',
-    headers:{Cookie:cookie,'Content-Type':'application/x-www-form-urlencoded',Referer:origin+'/lite'},body:'grant='+grant})
-  const replies=await Promise.all([post(a),post(b)])
-  assert.deepEqual(replies.map(r=>r.status).sort(),[303,403])
-  const link=replies.find(r=>r.status===303).headers.get('Location')
-  const response=await req(b,link,{headers:{Cookie:cookie}})
-  assert.equal(await response.text(),marker)
-  const expected={date:'2026-12-26',requests:4,blocked:1,downloads:1}
+  const html=await home.text()
+  for(const [field,path] of [['grant','/fixture.exe'],['vipGrant','/vip.exe']]) {
+    const grant=html.match(new RegExp('name="'+field+'" value="([^"]+)"'))[1]
+    const post=w=>req(w,'/api/download/lite',{method:'POST',
+      headers:{Cookie:cookie,'Content-Type':'application/x-www-form-urlencoded',Referer:origin+'/lite'},body:field+'='+grant})
+    const replies=await Promise.all([post(a),post(b)])
+    assert.deepEqual(replies.map(r=>r.status).sort(),[303,403])
+    const link=replies.find(r=>r.status===303).headers.get('Location')
+    assert.equal(new URL(link,origin).pathname,path)
+    const response=await req(b,link,{headers:{Cookie:cookie}})
+    assert.equal(await response.text(),marker)
+  }
+  const expected={date:'2026-12-26',requests:7,blocked:2,downloads:2}
   await stat(expected)
   const usage=await req(b,'/usage',{headers:{'User-Agent':'Mozilla/5.0 (Trident/7.0; rv:11.0)'}})
   assert.match(await usage.text(),/2026-12-26/)

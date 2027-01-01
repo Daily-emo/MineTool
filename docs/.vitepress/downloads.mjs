@@ -17,7 +17,7 @@ async function catalog(srcDir) {
   const cards = JSON.parse(await readFile(join(srcDir, 'json/tool.json'), 'utf8'))
   const ids = new Set()
   const files = new Map()
-  for (const { id, isVip, url, title, version, date, desc } of cards) {
+  for (const { id, isVip, url, title, version, date, desc, imgName } of cards) {
     const name = decodeURIComponent(url.slice(1))
     if (!Number.isSafeInteger(id) || id < 1 || ids.has(id) || typeof isVip !== 'boolean' ||
         files.has(name) || !/^[^.][^/\\:%\x00-\x1f]*\.exe$/i.test(name) ||
@@ -28,7 +28,7 @@ async function catalog(srcDir) {
     const stat = await lstat(source)
     if (!stat.isFile() || !stat.size) throw Error('无效的下载文件：' + name)
     ids.add(id)
-    files.set(name, { id, isVip, title, version, date, desc, size: stat.size, etag: stat.size + '-' + stat.mtimeMs })
+    files.set(name, { id, isVip, title, version, date, desc, imgName, size: stat.size, etag: stat.size + '-' + stat.mtimeMs })
   }
   return files
 }

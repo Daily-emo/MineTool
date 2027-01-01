@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { createGuard } from '../docs/src/cloudflare/download-guard.mjs'
 import { planDownload } from '../docs/src/cloudflare/download-http.mjs'
 
@@ -42,8 +43,18 @@ test('IE routes render independently of scripts and keep tool URLs and private f
     assert.match(r.headers.get('Content-Security-Policy'),/form-action 'self'/)
     assert.match(html,/Editor &lt;sample&gt;/)
     assert.match(html,/Private tool/)
-    assert.doesNotMatch(html,/<script|\.exe|ticket=|\.avif|\.webp|<img/i)
-    assert.equal(html.match(/<form /g).length,1)
+    assert.doesNotMatch(html,/\.exe|ticket=|<script[^>]*\bsrc=/i)
+    assert.match(html,/class="site-nav"/)
+    assert.match(html,/src="\/img\/icon\/favicon.png"/)
+    assert.match(html,/src="\/img\/icon\/VIP.svg"/)
+    const nonce = html.match(/<script nonce="([a-f0-9]{32})">/)[1]
+    const policy = r.headers.get('Content-Security-Policy')
+    assert.ok(policy.includes("script-src 'nonce-"+nonce+"'"))
+    assert.doesNotMatch(policy,/script-src [^;]*'unsafe-inline'/)
+    assert.equal(html.match(/<form /g).length,2)
+    assert.equal(html.match(/type="submit"/g).length,1)
+    assert.match(html,/name="vipGrant" value="[^"]+" disabled/)
+    assert.match(html,/type="button" value="VIP" disabled/)
     assert.match(html,/method="post" action="\/api\/download\/lite"/)
   }
   for(const path of ['/sys','/sys.html','/lite/sys']){
@@ -56,6 +67,63 @@ test('IE routes render independently of scripts and keep tool URLs and private f
   assert.equal((await call('/lite',{method:'HEAD'})).body,null)
   assert.match(await (await call('/lite/usage')).text(),/统计暂不可用/)
   assert.equal((await call('/api/download/lite')).status,405)
+})
+
+test('Lite VIP click requires Shift or existing local access, never persists Shift and tolerates blocked storage',async()=>{
+  const {html}=await fixture().open()
+  const script=html.match(/<script nonce="[^"]+">([\s\S]+?)<\/script>/)[1]
+  const button={disabled:true}, proof={name:'vipGrant',disabled:true}, hint={}, badge={style:{}}
+  const row={className:'tool private',getElementsByTagName:()=>[hint]}
+  let stored=null, sent=0
+  const form={parentNode:row,getElementsByTagName:()=>[proof,button],submit(){
+    assert.equal(proof.disabled,false)
+    sent++
+  }}
+  const window={localStorage:{getItem(key){
+    assert.equal(key,'User')
+    if(stored===null)throw Error('Unavailable')
+    return stored
+  }}}
+  const document={forms:[form],getElementById:()=>badge}
+  runInNewContext(script,{window,document,clearTimeout(){},setTimeout(){}})
+  assert.equal(button.disabled,false)
+  row.onclick({target:button})
+  assert.equal(sent,0)
+  assert.match(hint.innerText,/管理员/)
+  window.event={srcElement:button,shiftKey:true}
+  row.onclick()
+  assert.equal(sent,1)
+  assert.equal(proof.disabled,true)
+  row.onclick({target:row,shiftKey:false})
+  assert.equal(sent,1)
+  stored='Farewell'
+  row.onclick({target:row,shiftKey:false})
+  assert.equal(sent,2)
+})
+
+test('VIP grants are scoped, bound to one session and IP, and use the normal one-time exchange',async()=>{
+  const {open,post,call,advance}=fixture()
+  const page=await open()
+  const grant=page.html.match(/name="vipGrant" value="([^"]+)"/)[1]
+  const body='vipGrant='+grant
+  assert.equal((await post(page,{},'grant='+grant)).status,403)
+  assert.equal((await post(page,{},'vipGrant='+page.grant)).status,403)
+  assert.equal((await post(page,{},body+'&vip=true')).status,403)
+  assert.equal((await post(page,{Cookie:(await open()).cookie},body)).status,403)
+  assert.equal((await post(page,{'CF-Connecting-IP':'192.0.2.5'},body)).status,403)
+  assert.equal((await post(page,{Origin:'https://other.invalid'},body)).status,403)
+  const approved=await post(page,{},body)
+  assert.equal(approved.status,303)
+  assert.equal(approved.headers.get('X-Download-Limit'),'5')
+  const link=approved.headers.get('Location')
+  assert.match(link,/^\/locked\.exe\?ticket=/)
+  assert.equal((await call('/locked.exe')).status,403)
+  assert.equal((await call(link)).status,403)
+  assert.equal(await (await call(link,{headers:{Cookie:page.cookie}})).text(),'abcdefgh')
+  assert.equal((await post(page,{},body)).status,403)
+  const next=await open()
+  advance(600)
+  assert.equal((await post(next,{},'vipGrant='+next.html.match(/name="vipGrant" value="([^"]+)"/)[1])).status,403)
 })
 
 test('IE post with same-origin Referer issues a signed attachment and shares the existing transfer policy',async()=>{
