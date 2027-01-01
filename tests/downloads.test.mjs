@@ -85,15 +85,19 @@ test('25 MiB 边界、跨片下载、忽略 Range 的存储服务与缺片处理
   assert.equal(reads, 1)
   const part = await get({ headers: { Range: 'bytes=25165822-25165825' } })
   assert.equal(part.status, 206)
+  assert.equal(part.headers.get('X-Download-Remaining'), '4')
   assert.equal(await part.text(), '1122')
   const hash = createHash('sha256')
   for await (const bytes of (await get()).body) hash.update(bytes)
   assert.equal(hash.digest('hex'), createHash('sha256').update(data).digest('hex'))
-  for (const left of ['1', '0']) {
-    const resume = await get({ headers: { Range: 'bytes=0-0' } })
+  for (const left of ['3', '2', '1', '0']) {
+    const resume = await get({ headers: { Range: 'bytes=0-1023' } })
     assert.equal(resume.headers.get('X-Download-Remaining'), left)
-    assert.equal(await resume.text(), '1')
+    assert.equal(await resume.text(), '1'.repeat(1024))
   }
+  const tail = await get({headers:{Range:'bytes='+(data.length-4096)+'-'}})
+  assert.equal(tail.status,206)
+  assert.equal(await tail.text(),'2'.repeat(4096))
   env.ASSETS.fetch = async () => new Response(null, { status: 404 })
   assert.equal((await get()).status,403)
   ;[path, cookie] = await session()

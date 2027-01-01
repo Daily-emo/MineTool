@@ -4,6 +4,9 @@ import { blockedResponse } from './access-denied.mjs'
 // Pages 和本地开发共用。只有下载和统计需要数据库，页面加载不依赖 D1。
 const LINK_SECONDS = 30 * 60
 const LINK_USES = 5
+// 每轮允许 32 路分段和一轮重试。此上限仅保护请求量，不用连接数推断下载次数。
+const SEGMENTS = 32
+const MAX_TRANSFERS = LINK_USES * SEGMENTS * 2
 
 function linkHeaders(expires, used = 0) {
   return {
@@ -117,28 +120,92 @@ export function resourceKind(path) {
   return 'page'
 }
 
-// 用数据库原子限次。无绑定的预览环境使用实例限流；已绑定的共享限额不可用时暂停下载，不影响网页。
-async function consume(db, local, key, now, expires, limit, probe = false) {
-  if (!db) {
+// 开放区间可能彼此重叠。IDM 取到所需分段后就会断开，不预扣每条连接到 EOF 的全部字节。
+function rangeMeter(db, local, key, size, plan) {
+  let credit = plan.reserved
+  let remaining = plan.length - credit
+  const limit = size * LINK_USES
+  async function reserve(n) {
+    if (db) return sql(db, 'UPDATE mt_access SET bytes=bytes+? WHERE key=? AND bytes+?<=? RETURNING bytes',
+      n, key, n, limit)
     const item = local.get(key)
-    const used = item && item.expires > now ? item.uses : 0
-    if (used >= limit) return false
-    if (probe) return used
+    if (!item || item.bytes + n > limit) return false
+    item.bytes += n
+    return true
+  }
+  // 即使上游一次返回整个文件，也等上一段写完后再预订下一段。
+  async function send(chunk, write) {
+    let offset = 0
+    while (offset < chunk.byteLength) {
+      if (!credit) {
+        const added = Math.min(remaining, plan.reserved)
+        if (!added || !await reserve(added)) throw Error('Download byte limit reached')
+        remaining -= added
+        credit = added
+      }
+      const count = Math.min(credit, chunk.byteLength - offset)
+      // Workers 在网络断开时可能抛错。只在写入成功后扣除本段额度。
+      await write(chunk.subarray(offset, offset + count))
+      offset += count
+      credit -= count
+    }
+  }
+  async function cancel() {
+    // 下载器收到自己的分段后会主动断开。退还已经预订但尚未写出的字节。
+    if (!credit) return
+    const unused = credit
+    credit = 0
+    if (!db) {
+      const item = local.get(key)
+      if (item) item.bytes -= unused
+      return
+    }
+    try {
+      await sql(db, 'UPDATE mt_access SET bytes=bytes-? WHERE key=? AND bytes>=? RETURNING bytes', unused, key, unused)
+    } catch { console.warn('MineTool: range quota refund unavailable') }
+  }
+  return { send, cancel }
+}
+
+// 用数据库原子限次。无绑定的预览环境使用实例限流；已绑定的共享限额不可用时暂停下载，不影响网页。
+async function consume(db, local, key, now, expires, limit, plan = null, size = 0) {
+  const probe = plan && !plan.length
+  // uses 记录实际数据请求数，full 记录从头开始的次数。非零段先到时预占第一轮，
+  // 随后到达的第 0 段补齐本轮，不会重复扣减。签发限流仍逐次计数。
+  const start = Number(!plan || plan.start === 0)
+  const maxTransfers = plan ? MAX_TRANSFERS : limit
+  const maxBytes = size * limit
+  const bytes = plan?.reserved || 0
+  const used = row => plan ? Math.max(row.full, Math.ceil(row.bytes / size)) : row.uses
+  function probeUses(row) {
+    if (!row) return 0
+    return row.uses >= maxTransfers || row.bytes >= maxBytes ? false : used(row)
+  }
+  if (!db) {
+    let item = local.get(key)
+    if (item && item.expires <= now) item = null
+    if (probe) return probeUses(item)
     if (!item && local.size >= 4096) {
       for (const [id, row] of local) if (row.expires <= now) local.delete(id)
       if (local.size >= 4096) return null
     }
-    local.set(key, { expires, uses: used + 1 })
-    return used + 1
+    item ??= { expires, uses: 0, full: 0, bytes: 0 }
+    if (item.uses >= maxTransfers || item.full + start > limit || item.bytes + bytes > maxBytes) return false
+    item.uses++
+    item.full += start
+    item.bytes += bytes
+    local.set(key, item)
+    return used(item)
   }
   try {
     if (probe) {
-      const used = (await sql(db, 'SELECT uses FROM mt_access WHERE key=?', key))?.uses ?? 0
-      return used < limit ? used : false
+      const row = await sql(db, 'SELECT uses,full,bytes FROM mt_access WHERE key=?', key)
+      return probeUses(row)
     }
-    const row = await sql(db, `INSERT INTO mt_access(key,expires,uses) VALUES(?,?,1)
-      ON CONFLICT(key) DO UPDATE SET uses=uses+1 WHERE uses<? RETURNING uses`,
-    key, expires, limit)
+    const row = await sql(db, `INSERT INTO mt_access(key,expires,uses,full,bytes) VALUES(?,?,1,?,?)
+      ON CONFLICT(key) DO UPDATE SET uses=uses+1, full=full+excluded.full, bytes=bytes+excluded.bytes
+      WHERE uses<? AND full+excluded.full<=? AND bytes+excluded.bytes<=? RETURNING uses,full,bytes`,
+    key, expires, start, bytes, maxTransfers, limit, maxBytes)
     if (!row) return false
     if (key.startsWith('r:') && row.uses === 1) {
       // Maintenance is best effort; it must not undo an already recorded reservation.
@@ -148,7 +215,7 @@ async function consume(db, local, key, now, expires, limit, probe = false) {
       ]) }
       catch { console.warn('MineTool: quota cleanup unavailable') }
     }
-    return row.uses
+    return used(row)
   } catch {
     // A configured shared quota that cannot be checked must not silently become
     // one independent quota per Cloudflare isolate. Ordinary pages do not use D1.
@@ -158,14 +225,20 @@ async function consume(db, local, key, now, expires, limit, probe = false) {
 }
 
 // 先原子预留次数，首片读取失败时退回，避免并行请求同时拿到最后一次额度。
-async function refund(db, local, key) {
+async function refund(db, local, key, plan) {
+  const start = Number(plan.start === 0)
   if (!db) {
     const item = local.get(key)
-    if (item?.uses) item.uses--
+    if (item?.uses) {
+      item.uses--
+      item.full -= start
+      item.bytes -= plan.reserved
+    }
     return
   }
   try {
-    await sql(db, 'UPDATE mt_access SET uses=uses-1 WHERE key=? AND uses>0 RETURNING uses', key)
+    await sql(db, 'UPDATE mt_access SET uses=uses-1,full=full-?,bytes=bytes-? WHERE key=? AND uses>0 RETURNING uses',
+      start, plan.reserved, key)
   } catch { console.warn('MineTool: download quota refund unavailable') }
 }
 
@@ -410,10 +483,13 @@ export function createGuard(entries, secret) {
       if (plan.status === 416) return block('range', 416, plan.headers)
       const quota = 't:' + match[1]
       const probe = head || plan.status === 304
-      const used = await consume(db, local, quota, now, expires, LINK_USES, probe)
+      const open = !probe && plan.status === 206 && /^bytes=\d+-$/.test(req.headers.get('Range') || '')
+      plan.reserved = open ? Math.min(plan.length, Math.max(1, Math.floor(file.size / SEGMENTS))) : plan.length
+      const used = await consume(db, local, quota, now, expires, LINK_USES, plan, file.size)
       if (used === null) return unavailable()
       if (used === false) return block('replay', 403, linkHeaders(expires, LINK_USES))
       Object.assign(plan.headers, linkHeaders(expires, used))
+      if (plan.reserved < plan.length) plan.meter = rangeMeter(db, local, quota, file.size, plan)
       let started = false
       try {
         const response = await serve(file, plan)
@@ -423,7 +499,7 @@ export function createGuard(entries, secret) {
         }
         return response
       } finally {
-        if (!probe && !started) await refund(db, local, quota)
+        if (!probe && !started) await refund(db, local, quota, plan)
       }
     }
 

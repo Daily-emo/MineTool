@@ -5,16 +5,20 @@ import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 
 /*
- * Run the production Worker entry with an artificial 8-byte file and real SQL.
+ * Run the production Worker entry with artificial files and real SQL.
  * Independent of schema/table names, source implementations and test stubs that
  * merely return the expected counter values. Never contacts a live deployment.
  */
 const marker = '12345678'
+const segmented = Buffer.from(Array.from({length:1024},(_,i)=>i%251))
 const file = {id:1,isVip:false,size:marker.length,etag:'test-revision',parts:['fixture'],partSize:marker.length}
 const entry = fileURLToPath(new URL('../docs/src/cloudflare/_worker.js',import.meta.url))
 const fixtureCode = (await build({
   entryPoints:[entry],bundle:true,write:false,format:'esm',
-  define:{__DOWNLOADS__:JSON.stringify([['fixture.exe',file],['vip.exe',{...file,id:2,isVip:true}]]), __TICKET_KEY__:JSON.stringify('unit-test-key')}
+  define:{__DOWNLOADS__:JSON.stringify([
+    ['fixture.exe',file], ['vip.exe',{...file,id:2,isVip:true}],
+    ['segmented.exe',{...file,id:3,isVip:true,size:segmented.length,parts:['segmented'],partSize:segmented.length}]
+  ]), __TICKET_KEY__:JSON.stringify('unit-test-key')}
 })).outputFiles[0].text
 const shim = 'class FixedLengthStream extends TransformStream { constructor(length) { let seen=0; super({transform(chunk,ctl){seen+=chunk.byteLength;ctl.enqueue(chunk)},flush(){if(seen!==length)throw Error("fixture truncated")}}) } }\n'
 let instance = 0
@@ -67,6 +71,9 @@ async function lab(t) {
     DOWNLOAD_DB:db,
     ASSETS:{async fetch(req){
       const pathname=new URL(req.url).pathname
+      if(pathname==='/_parts/segmented.bin') {
+        return new Response(segmented,{headers:{'Content-Length':String(segmented.length)}})
+      }
       if(pathname==='/_parts/fixture.bin') {
         if(openWait) {const wait=openWait;openWait=null;wait.enter();await wait.promise}
         return broken?new Response(null,{status:404}):new Response(marker,{headers:{'Content-Type':'application/octet-stream','Content-Length':String(marker.length)}})
@@ -152,15 +159,59 @@ test('Only a ticket whose stream opened successfully counts once: HEAD, 304, fai
   await stat({date,requests:5,blocked:0,downloads:1},b)
   const tail=await download(b,ticket,{headers:{Range:'bytes=6-7'}})
   assert.equal(tail.status,206); assert.equal(await tail.text(),'78')
+  assert.equal(tail.headers.get('X-Download-Remaining'),'4')
   const full=await download(b,ticket)
   assert.equal(full.status,200); assert.equal(await full.text(),marker)
-  for(const left of ['1','0']) {
+  for(const left of ['2','1','0']) {
     const retry=await download(a,ticket)
     assert.equal(await retry.text(),marker)
     assert.equal(retry.headers.get('X-Download-Remaining'),left)
   }
   assert.equal((await download(a,ticket)).status,403)
-  await stat({date,requests:10,blocked:1,downloads:1},a)
+  await stat({date,requests:11,blocked:1,downloads:1},a)
+})
+
+test('32 out-of-order ranges share one use across Workers, including all segments of the fifth round', async t=>{
+  const {a,b,issue,download,stat}=await lab(t)
+  t.mock.timers.enable({apis:['Date'],now:beginning})
+  const ticket=await issue(a,3,true)
+  const read=async i=>download(i%2?a:b,ticket,{headers:{Range:'bytes='+i*32+'-'+(i*32+31)}})
+  for(let round=1;round<=5;round++){
+    const replies=await Promise.all(Array.from({length:32},(_,i)=>read((31-i+round*7)%32)))
+    const pieces=[]
+    for(const res of replies){
+      assert.equal(res.status,206)
+      assert.equal(res.headers.get('X-Download-Remaining'),String(5-round))
+      const n=Number(res.headers.get('Content-Range').match(/^bytes (\d+)-/)[1])/32
+      pieces[n]=Buffer.from(await res.arrayBuffer())
+    }
+    assert.deepEqual(Buffer.concat(pieces),segmented)
+  }
+  assert.equal((await read(0)).status,403)
+  assert.equal((await read(31)).status,403)
+  await stat({date:'2026-12-26',requests:163,blocked:2,downloads:1})
+})
+
+test('32 open-ended Range requests can start without reserving the entire suffix for each connection', async t=>{
+  const {a,b,issue,download,drain}=await lab(t)
+  const ticket=await issue(a,3,true)
+  const replies=await Promise.all(Array.from({length:32},(_,i)=>
+    download(i%2?a:b,ticket,{headers:{Range:'bytes='+i*32+'-'}})))
+  const parts=await Promise.all(replies.map(async (r,i)=>{
+    assert.equal(r.status,206)
+    assert.equal(r.headers.get('Content-Length'),String(segmented.length-32*i))
+    const reader=r.body.getReader()
+    const {value}=await reader.read()
+    await reader.cancel()
+    return Buffer.from(value)
+  }))
+  assert.deepEqual(Buffer.concat(parts),segmented)
+  await drain()
+  const probe=await download(a,ticket,{method:'HEAD'})
+  assert.equal(probe.headers.get('X-Download-Remaining'),'4')
+  const tail=await download(b,ticket,{headers:{Range:'bytes=101-'}})
+  assert.equal(tail.status,206)
+  assert.deepEqual(Buffer.from(await tail.arrayBuffer()),segmented.subarray(101))
 })
 
 test('Five concurrent transfers per link across Workers, then all requests expire even before 30 minutes', async t=>{

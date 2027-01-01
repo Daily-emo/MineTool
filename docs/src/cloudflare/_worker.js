@@ -7,7 +7,7 @@ const API_VERSION = "1.1.0";
 const guard = createGuard(__DOWNLOADS__, __TICKET_KEY__);
 
 // 某些静态资源服务会忽略 Range 并返回 200。只转发需要的字节，避免整片读入内存。
-async function sliceBody(body, output, start, end) {
+async function sliceBody(body, output, start, end, meter) {
   const reader = body.getReader();
   const writer = output.getWriter();
   let offset = 0;
@@ -17,7 +17,9 @@ async function sliceBody(body, output, start, end) {
       if (done) throw new Error("Incomplete download part");
       const next = offset + value.byteLength;
       if (next > start) {
-        await writer.write(value.subarray(Math.max(0, start - offset), end + 1 - offset));
+        const chunk = value.subarray(Math.max(0, start - offset), end + 1 - offset);
+        if (meter) await meter.send(chunk, part => writer.write(part));
+        else await writer.write(chunk);
       }
       offset = next;
     }
@@ -27,7 +29,7 @@ async function sliceBody(body, output, start, end) {
   }
 }
 
-async function fetchPart(env, origin, file, index, start, end) {
+async function fetchPart(env, origin, file, index, start, end, meter) {
   const path = "/_parts/" + file.parts[index] + ".bin";
   const offset = index * file.partSize;
   const size = Math.min(file.partSize, file.size - offset);
@@ -46,19 +48,20 @@ async function fetchPart(env, origin, file, index, start, end) {
     throw new Error("Invalid download part: " + path);
   }
   if (!partial && (from || to < size - 1)) {
-    return output => sliceBody(response.body, output, from, to);
+    return output => sliceBody(response.body, output, from, to, meter);
   }
+  if (meter) return output => sliceBody(response.body, output, 0, expected - 1, meter);
   return output => response.body.pipeTo(output, { preventClose: true });
 }
 
-async function download(request, env, file, plan) {
+async function download(request, env, file, plan, ctx) {
   const { status, headers, start, end, length } = plan;
   if (!length) return new Response(null, { status, headers });
 
   const origin = new URL(request.url).origin;
   const first = Math.floor(start / file.partSize);
   const last = Math.floor(end / file.partSize);
-  const open = index => fetchPart(env, origin, file, index, start, end);
+  const open = index => fetchPart(env, origin, file, index, start, end, plan.meter);
   // 先检查首片。后续分片按需顺序读取，缺片时中断响应，避免把残缺文件当成下载成功。
   let pipe;
   try {
@@ -75,7 +78,11 @@ async function download(request, env, file, plan) {
     }
     await stream.writable.close();
   }
-  send().catch(() => stream.writable.abort().catch(() => {}));
+  const transfer = send().catch(async () => {
+    await stream.writable.abort().catch(() => {});
+    await plan.meter?.cancel();
+  });
+  if (plan.meter) ctx?.waitUntil?.(transfer);
   return new Response(stream.readable, { status, headers });
 }
 
@@ -134,7 +141,7 @@ export default {
     const requestStartedAt = performance.now();
     const url = new URL(request.url);
 
-    const response = await guard(request, env, (file, plan) => download(request, env, file, plan), undefined, ctx);
+    const response = await guard(request, env, (file, plan) => download(request, env, file, plan, ctx), undefined, ctx);
     if (response) return response;
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
     const requestId = getRequestId(request);

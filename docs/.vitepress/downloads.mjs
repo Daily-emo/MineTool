@@ -51,7 +51,11 @@ export const devDownloads = {
         const response = await guard(new Request(url, init), {}, (file, plan) => {
           const { status, headers, start, end, length } = plan
           const body = length ? Readable.toWeb(createReadStream(join(root, 'tools', file.name), { start, end })) : null
-          return new Response(body, { status, headers })
+          if (!plan.meter) return new Response(body, { status, headers })
+          return new Response(body.pipeThrough(new TransformStream({
+            transform: (chunk, controller) => plan.meter.send(chunk, part => controller.enqueue(part)),
+            cancel: () => plan.meter.cancel()
+          })), { status, headers })
         })
         if (!response) return next()
         res.writeHead(response.status, Object.fromEntries(response.headers))
